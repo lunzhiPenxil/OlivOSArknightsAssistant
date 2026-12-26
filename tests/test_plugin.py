@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -404,3 +405,100 @@ def test_init_loads_user_pools():
         assert gacha.default_pool().pool_id == 'USER_POOL'
     finally:
         gacha.load_builtin_pools()
+
+
+def test_pool_status_text():
+    pools = gacha.list_pools()
+    pool = pools[0]
+    if not pool.open_time or not pool.end_time:
+        pytest.skip('内置卡池缺少开放时间')
+    assert '未开始' in message.pool_status_text(pool, now=pool.open_time - 10)
+    assert '进行中' in message.pool_status_text(pool, now=pool.open_time + 1)
+    assert '已结束' in message.pool_status_text(pool, now=pool.end_time + 10)
+
+
+def test_check_and_update_pools_skips_when_active(monkeypatch):
+    proc = FakeProc()
+    now = int(time.time())
+    try:
+        active = {
+            'pool_id': 'ACTIVE',
+            'name': '进行中',
+            'rule_type': 'SINGLE',
+            'open_time': now - 10,
+            'end_time': now + 10000,
+            'operators': {'3': [{'char_id': 'c3', 'name': '甲'}]},
+        }
+        gacha.replace_pools([active])
+
+        def should_not_run(timeout=None):
+            raise AssertionError('有开放池时不应请求网络')
+
+        monkeypatch.setattr(pools_update, 'fetch_active_pools', should_not_run)
+        message.check_and_update_pools(proc)
+        assert gacha.default_pool().pool_id == 'ACTIVE'
+    finally:
+        gacha.load_builtin_pools()
+
+
+def test_check_and_update_pools_updates_when_expired(monkeypatch):
+    proc = FakeProc()
+    now = int(time.time())
+    try:
+        expired = {
+            'pool_id': 'EXPIRED',
+            'name': '已过期',
+            'rule_type': 'SINGLE',
+            'open_time': now - 1000,
+            'end_time': now - 10,
+            'operators': {'3': [{'char_id': 'c3b', 'name': '乙'}]},
+        }
+        gacha.replace_pools([expired])
+        fresh = {
+            'pool_id': 'FRESH',
+            'name': '新池',
+            'rule_type': 'SINGLE',
+            'open_time': now - 10,
+            'end_time': now + 10000,
+            'operators': {'3': [{'char_id': 'c3c', 'name': '丙'}]},
+        }
+        monkeypatch.setattr(pools_update, 'fetch_active_pools', lambda timeout=None: [fresh])
+        message.check_and_update_pools(proc)
+        assert gacha.default_pool().pool_id == 'FRESH'
+        assert os.path.isfile(storage.get_user_pools_path())
+    finally:
+        gacha.load_builtin_pools()
+
+
+def test_check_and_update_pools_force_and_failure(monkeypatch):
+    proc = FakeProc()
+    now = int(time.time())
+    try:
+        active = {
+            'pool_id': 'ACTIVE2',
+            'name': '进行中',
+            'rule_type': 'SINGLE',
+            'open_time': now - 10,
+            'end_time': now + 10000,
+            'operators': {'3': [{'char_id': 'c3d', 'name': '丁'}]},
+        }
+        gacha.replace_pools([active])
+        calls = []
+
+        def failing_fetch(timeout=None):
+            calls.append(1)
+            raise RuntimeError('网络错误')
+
+        monkeypatch.setattr(pools_update, 'fetch_active_pools', failing_fetch)
+        message.check_and_update_pools(proc, force=True)
+        assert calls
+        assert gacha.default_pool().pool_id == 'ACTIVE2'
+    finally:
+        gacha.load_builtin_pools()
+
+
+def test_scheduled_tasks_declared_when_schedule_api_available():
+    if plugin_main.scheduleAPI is None:
+        pytest.skip('当前测试环境的 OlivOS 核心不含 scheduleAPI')
+    assert callable(getattr(plugin_main.Event, 'daily_pool_update', None))
+    assert callable(getattr(plugin_main.Event, 'pool_auto_check', None))

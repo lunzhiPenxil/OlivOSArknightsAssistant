@@ -1,11 +1,17 @@
 """
 OlivOS 事件入口模块。
 
-只保留插件需要的回调：初始化、私聊/群聊消息与保存事件；
+只保留插件需要的回调：初始化、私聊/群聊消息、保存事件与卡池自动更新定时任务；
 具体消息解析与业务逻辑都在 message.py 中完成。
 """
 
 from . import message, utils
+
+# scheduleAPI 需要包含该接口的 OlivOS 核心；旧版核心缺少该导出时跳过定时任务声明
+try:
+    from OlivOS import scheduleAPI
+except Exception:
+    scheduleAPI = None
 
 
 class Event:
@@ -29,3 +35,17 @@ class Event:
     def save(plugin_event, Proc):
         """插件卸载保存入口。"""
         message.handle_save(plugin_event, Proc)
+
+    if scheduleAPI is not None:
+
+        @staticmethod
+        @scheduleAPI.cron(id='daily_pool_update', hour=16, minute=5)
+        def daily_pool_update(Proc):
+            """每日 16:05（宿主调度时区）自动更新卡池数据。"""
+            message.check_and_update_pools(Proc, force=True)
+
+        @staticmethod
+        @scheduleAPI.interval(id='pool_auto_check', hours=1, run_on_start=True)
+        def pool_auto_check(Proc):
+            """启动后立即检查一次，之后每小时检查：当前卡池全部过期时自动更新。"""
+            message.check_and_update_pools(Proc)

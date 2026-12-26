@@ -234,8 +234,23 @@ def _pool_up_lines(pool: gacha.Pool) -> list[str]:
     return up_lines if up_lines else ['常驻干员池（无 UP）']
 
 
+def pool_status_text(pool: gacha.Pool, now: float | None = None) -> str:
+    """返回卡池开放状态描述（进行中 / 未开始 / 已结束）；没有时间数据时返回空串。"""
+    if not pool.open_time or not pool.end_time:
+        return ''
+    now = time.time() if now is None else now
+    if now < pool.open_time:
+        start_text = time.strftime('%m-%d %H:%M', time.localtime(pool.open_time))
+        return f'未开始 · {start_text} 开放'
+    if now > pool.end_time:
+        end_text = time.strftime('%m-%d %H:%M', time.localtime(pool.end_time))
+        return f'已结束 · {end_text}'
+    end_text = time.strftime('%m-%d %H:%M', time.localtime(pool.end_time))
+    return f'进行中 · 至 {end_text}'
+
+
 def handle_pool_list(plugin_event, Proc) -> None:
-    """回复可用卡池列表（标注当前选中的卡池）。"""
+    """回复可用卡池列表（标注当前选中的卡池与开放状态）。"""
     with storage.state_lock:
         state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
     current = get_state_pool(state)
@@ -243,7 +258,9 @@ def handle_pool_list(plugin_event, Proc) -> None:
     lines = [f'【卡池列表】当前：{current.name}']
     for index, pool in enumerate(pools, start=1):
         marker = ' ← 当前' if pool.pool_id == current.pool_id else ''
-        lines.append(f'{index}. {pool.name}（{gacha.rule_type_label(pool.rule_type)}）{marker}')
+        status_text = pool_status_text(pool)
+        status_suffix = f' · {status_text}' if status_text else ''
+        lines.append(f'{index}. {pool.name}（{gacha.rule_type_label(pool.rule_type)}）{status_suffix}{marker}')
         for up_line in _pool_up_lines(pool):
             lines.append(f'   {up_line}')
     lines.append('发送 /方舟 卡池 <编号|名称> 切换卡池')
@@ -301,22 +318,48 @@ def handle_pool_switch(plugin_event, Proc, argument: str) -> None:
     utils.reply_message(plugin_event, '\n'.join(lines))
 
 
-def handle_pool_update(plugin_event, Proc) -> None:
-    """在线更新卡池数据：抓取公开数据源 → 替换内存卡池 → 写入用户数据目录。"""
-    try:
-        pool_dicts = pools_update.fetch_active_pools()
-        pools = gacha.replace_pools(pool_dicts)
-    except Exception as exception_object:
-        utils.error_log(Proc, f'卡池更新失败：{exception_object!r}')
-        utils.reply_message(plugin_event, f'卡池更新失败：{exception_object}\n已保留原有卡池数据')
-        return
-
+def refresh_pools(Proc) -> tuple[list, bool]:
+    """抓取当前开放卡池并替换内存卡池、写入用户数据目录；返回 (pools, 文件是否写入成功)。"""
+    pool_dicts = pools_update.fetch_active_pools()
+    pools = gacha.replace_pools(pool_dicts)
     payload = {
         'version': 1,
         'generated_at': int(time.time()),
         'pools': pool_dicts,
     }
     saved = utils.save_json_file(storage.get_user_pools_path(), payload, kind='卡池数据')
+    return pools, saved
+
+
+def has_active_pool(now: float | None = None) -> bool:
+    """当前卡池列表中是否有正处于开放期内的卡池。"""
+    now = time.time() if now is None else now
+    return any(pool.open_time <= now <= pool.end_time for pool in gacha.list_pools())
+
+
+def check_and_update_pools(Proc, force: bool = False) -> None:
+    """定时任务入口：force 或当前卡池已全部过期时，自动在线更新卡池数据（失败保留旧数据）。"""
+    if not force and has_active_pool():
+        utils.debug_log(Proc, '当前卡池数据仍在开放期内，跳过自动更新')
+        return
+    try:
+        pools, saved = refresh_pools(Proc)
+    except Exception as exception_object:
+        utils.error_log(Proc, f'自动更新卡池失败：{exception_object!r}')
+        return
+    note = '' if saved else '（写入文件失败，仅本次运行有效）'
+    utils.info_log(Proc, f'自动更新卡池完成：{len(pools)} 个开放卡池{note}')
+
+
+def handle_pool_update(plugin_event, Proc) -> None:
+    """在线更新卡池数据：抓取公开数据源 → 替换内存卡池 → 写入用户数据目录。"""
+    try:
+        pools, saved = refresh_pools(Proc)
+    except Exception as exception_object:
+        utils.error_log(Proc, f'卡池更新失败：{exception_object!r}')
+        utils.reply_message(plugin_event, f'卡池更新失败：{exception_object}\n已保留原有卡池数据')
+        return
+
     lines = [f'卡池更新完成，当前开放 {len(pools)} 个卡池：']
     for index, pool in enumerate(pools, start=1):
         lines.append(f'{index}. {pool.name}（{gacha.rule_type_label(pool.rule_type)}）')

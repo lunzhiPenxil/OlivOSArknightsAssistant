@@ -1,0 +1,40 @@
+{
+  "$schema": "https://plugin.olivos.run/api/v1/feed/schemas/plugin-manifest.schema.json",
+  "schema_version": 1,
+  "namespace": "OlivOSArknightsAssistant",
+  "summary": "明日方舟助手：寻访模拟、卡池与记录、干员图鉴与公招计算、理智工具、提醒、猜干员与 WebUI 管理",
+  "description": "明日方舟助手机器人插件：\n- 模拟寻访：单抽/十连，支持图片/文字模式，图片贴近游戏原版寻访结果与单抽获得干员结算画面\n- 多卡池切换、卡池数据在线与定时自动更新、抽卡记录、统计与 Box 查询\n- 干员档案/技能/培养材料查询、公招标签组合计算（干员数据运行期联网同步，不内置进 OPK）\n- 理智与合成玉计算、理智回满提醒与每日签到提醒、猜干员对比小游戏\n- WebUI 管理页面：全局设置、缓存浏览、手动刷新缓存与更新指令开关\n- KOOK / QQ 官方机器人交互按钮与图片合成适配",
+  "category": "utility",
+  "tags": ["明日方舟", "寻访模拟", "抽卡记录", "干员图鉴", "公招计算", "游戏助手"],
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/lunzhiPenxil/OlivOSArknightsAssistant",
+  "repository": "https://github.com/lunzhiPenxil/OlivOSArknightsAssistant",
+  "docs": "https://github.com/lunzhiPenxil/OlivOSArknightsAssistant#readme",
+  "issues": "https://github.com/lunzhiPenxil/OlivOSArknightsAssistant/issues",
+  "maintainers": [
+    {
+      "name": "仑质",
+      "github": "lunzhiPenxil"
+    }
+  ],
+  "compatibility": {
+    "min_olivos_svn": 190
+  },
+  "dependencies": {
+    "plugins": [],
+    "optional_plugins": [],
+    "conflicts": [],
+    "python": [
+      {
+        "package": "Pillow",
+        "import_name": "PIL"
+      },
+      {
+        "package": "requests"
+      }
+    ]
+  },
+  "release": {
+    "asset_name": "OlivOSArknightsAssistant.opk"
+  }
+}

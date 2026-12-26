@@ -7,3 +7,5 @@ test-results
 .coverage.*
 .pytest_cache
 flake8_output.log
+# 干员数据由 scripts/build_operators.py / CI 生成，不纳入版本控制
+OlivOSArknightsAssistant/data/operators.json

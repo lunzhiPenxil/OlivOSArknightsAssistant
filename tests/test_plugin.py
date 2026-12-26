@@ -1,6 +1,7 @@
 """插件契约与指令流程测试。"""
 
 import base64
+import copy
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import OlivOSArknightsAssistant.image as image
 import OlivOSArknightsAssistant.main as plugin_main
 import OlivOSArknightsAssistant.message as message
 import OlivOSArknightsAssistant.operators as operators
+import OlivOSArknightsAssistant.operators_update as operators_update
 import OlivOSArknightsAssistant.pools_update as pools_update
 import OlivOSArknightsAssistant.reminders as reminders
 import OlivOSArknightsAssistant.storage as storage
@@ -64,6 +66,7 @@ def test_init_creates_data_dir_and_default_config():
     assert Path(config.plugin_data_dir, config.global_config_file_name).is_file()
     assert Path(config.plugin_data_dir, config.avatar_folder_name).is_dir()
     assert Path(config.plugin_data_dir, config.reminder_db_file_name).is_file()
+    assert operators.operator_data_info()['builtin'] is True
 
 
 def test_lifecycle_callbacks_are_safe():
@@ -507,6 +510,7 @@ def test_scheduled_tasks_declared_when_schedule_api_available():
     assert callable(getattr(plugin_main.Event, 'daily_pool_update', None))
     assert callable(getattr(plugin_main.Event, 'pool_auto_check', None))
     assert callable(getattr(plugin_main.Event, 'reminder_tick', None))
+    assert callable(getattr(plugin_main.Event, 'operator_auto_check', None))
 
 
 def test_operator_command_profile_usage_and_not_found():
@@ -654,18 +658,19 @@ def test_recruit_command_calculates_with_aliases_and_dedup():
     result = event.replies[-1]
     assert '【公招计算】标签：高级资深干员、术师干员' in result
     assert '必出 6★ 干员' in result
-    assert '伊芙利特' in result
+    assert '6★：' in result
 
     event = FakeEvent(message='/方舟 公开招募 资深 医疗 治疗')
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
     assert '必出 5★ 或以上干员' in result
-    assert '白面鸮' in result
+    assert '5★：' in result
 
     event = FakeEvent(message='/方舟 招募 近战 输出 群攻')
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
-    assert '断崖' in result
+    assert '【公招计算】标签：近战位、输出、群攻' in result
+    assert '可能星级：' in result
 
     event = FakeEvent(message='/方舟 公招 近战 近战位 输出 生存')
     plugin_main.Event.private_message(event, proc)
@@ -899,7 +904,8 @@ def test_guess_operator_game_flow(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员')
     plugin_main.Event.private_message(event, proc)
     started = event.replies[-1]
-    assert '已开始猜干员！提示：★★★★★ 术师·中坚术师' in started
+    assert '已开始猜干员！提示：★★★★★' in started
+    assert '术师' in started
     assert '发送 /方舟 猜干员 <干员名> 作答' in started
     state, error = storage.load_guess_state(proc, event)
     assert error is None
@@ -927,7 +933,7 @@ def test_guess_operator_game_flow(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 hint')
     plugin_main.Event.private_message(event, proc)
-    assert '提示 2/3：特性：攻击造成法术伤害' in event.replies[-1]
+    assert '提示 2/3：特性：' in event.replies[-1]
 
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
@@ -939,7 +945,8 @@ def test_guess_operator_game_flow(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 Amiya')
     plugin_main.Event.private_message(event, proc)
-    assert '猜对了！答案就是 【阿米娅】★★★★★ 术师·中坚术师，共猜了 3 次。' in event.replies[-1]
+    assert '猜对了！答案就是 【阿米娅】' in event.replies[-1]
+    assert '共猜了 3 次。' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
 
 
@@ -965,7 +972,7 @@ def test_guess_operator_give_up_and_inactive_cases(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 放弃')
     plugin_main.Event.private_message(event, proc)
-    assert '已放弃本次猜干员，答案是 【阿米娅】★★★★★ 术师·中坚术师' in event.replies[-1]
+    assert '已放弃本次猜干员，答案是 【阿米娅】' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
 
 
@@ -991,3 +998,128 @@ def test_guess_operator_invalid_state_and_errors(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员')
     plugin_main.Event.private_message(event, proc)
     assert '保存猜干员进度失败，请查看日志' in event.replies[-1]
+
+
+def _amiya_operator_payload(name: str, generated_at: int) -> dict:
+    entries = operators.load_builtin_operators()
+    amiya = entries['char_002_amiya']
+    entry = copy.deepcopy(amiya)
+    entry['name'] = name
+    return {
+        'version': 1,
+        'generated_at': generated_at,
+        'source': 'test',
+        'operators': {entry['char_id']: entry},
+    }
+
+
+def test_init_loads_newer_user_operators_and_falls_back():
+    try:
+        plugin_main.Event.init(FakeEvent(), FakeProc())
+        os.makedirs(config.plugin_data_dir, exist_ok=True)
+        user_path = Path(storage.get_user_operators_path())
+
+        user_path.write_text(
+            json.dumps(_amiya_operator_payload('用户版阿米娅', int(time.time()) + 1000), ensure_ascii=False),
+            encoding='utf-8',
+        )
+        proc = FakeProc()
+        plugin_main.Event.init(FakeEvent(), proc)
+        assert operators.operator_data_info()['builtin'] is False
+        event = FakeEvent(message='/方舟 干员 用户版阿米娅')
+        plugin_main.Event.private_message(event, proc)
+        assert '【用户版阿米娅】' in event.replies[-1]
+        assert any('已载入用户干员数据（1 名干员' in text for _, text in proc.logs)
+
+        user_path.write_text(
+            json.dumps(_amiya_operator_payload('旧版阿米娅', 1), ensure_ascii=False),
+            encoding='utf-8',
+        )
+        proc = FakeProc()
+        plugin_main.Event.init(FakeEvent(), proc)
+        assert operators.operator_data_info()['builtin'] is True
+        assert operators.get_operator('char_002_amiya')['name'] == '阿米娅'
+        assert any('内置干员数据不早于用户数据' in text for _, text in proc.logs)
+
+        user_path.write_text('{bad json', encoding='utf-8')
+        proc = FakeProc()
+        plugin_main.Event.init(FakeEvent(), proc)
+        assert operators.get_operator('char_002_amiya')['name'] == '阿米娅'
+
+        invalid = _amiya_operator_payload('无效版阿米娅', int(time.time()) + 1000)
+        invalid['operators'] = {}
+        user_path.write_text(json.dumps(invalid, ensure_ascii=False), encoding='utf-8')
+        proc = FakeProc()
+        plugin_main.Event.init(FakeEvent(), proc)
+        assert operators.get_operator('char_002_amiya')['name'] == '阿米娅'
+        assert any('用户干员数据无效' in text for _, text in proc.logs)
+    finally:
+        operators.load_builtin_operators()
+
+
+def test_check_and_update_operators(monkeypatch):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+    calls = []
+    updated_payload = _amiya_operator_payload('自动更新版阿米娅', int(time.time()))
+    monkeypatch.setattr(
+        operators_update,
+        'fetch_operator_payload',
+        lambda: calls.append(1) or copy.deepcopy(updated_payload),
+    )
+    try:
+        message.check_and_update_operators(proc)
+        assert calls == []
+
+        monkeypatch.setattr(operators, 'operator_data_generated_at', lambda: 1)
+        message.check_and_update_operators(proc)
+        assert calls == [1]
+        assert Path(storage.get_user_operators_path()).is_file()
+        assert operators.get_operator('char_002_amiya')['name'] == '自动更新版阿米娅'
+        assert any('自动更新干员数据完成' in text for _, text in proc.logs)
+
+        def failing_fetch():
+            raise RuntimeError('网络错误')
+
+        monkeypatch.setattr(operators_update, 'fetch_operator_payload', failing_fetch)
+        message.check_and_update_operators(proc)
+        assert operators.get_operator('char_002_amiya')['name'] == '自动更新版阿米娅'
+        assert any('自动更新干员数据失败' in text for _, text in proc.logs)
+    finally:
+        operators.load_builtin_operators()
+
+
+def test_operator_update_command(monkeypatch):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+    updated_payload = _amiya_operator_payload('命令更新版阿米娅', int(time.time()))
+    monkeypatch.setattr(
+        operators_update,
+        'fetch_operator_payload',
+        lambda: copy.deepcopy(updated_payload),
+    )
+    try:
+        event = FakeEvent(message='/方舟 干员更新')
+        plugin_main.Event.private_message(event, proc)
+        assert '干员数据更新完成，共载入 1 名干员' in event.replies[-1]
+        assert operators.get_operator('char_002_amiya')['name'] == '命令更新版阿米娅'
+
+        event = FakeEvent(message='/方舟 更新干员')
+        plugin_main.Event.private_message(event, proc)
+        assert '干员数据更新完成，共载入 1 名干员' in event.replies[-1]
+
+        monkeypatch.setattr(message.utils, 'save_json_file', lambda *args, **kwargs: False)
+        event = FakeEvent(message='/方舟 干员更新')
+        plugin_main.Event.private_message(event, proc)
+        assert '写入文件失败，仅本次运行有效' in event.replies[-1]
+
+        def failing_fetch():
+            raise RuntimeError('网络错误')
+
+        monkeypatch.setattr(operators_update, 'fetch_operator_payload', failing_fetch)
+        event = FakeEvent(message='/方舟 干员更新')
+        plugin_main.Event.private_message(event, proc)
+        assert '干员数据更新失败：网络错误' in event.replies[-1]
+        assert '已保留原有干员数据' in event.replies[-1]
+    finally:
+        operators.load_builtin_operators()

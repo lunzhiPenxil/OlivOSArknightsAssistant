@@ -17,8 +17,12 @@ art_folder_name = 'art'
 builtin_pools_file_name = 'pools.json'
 builtin_operators_file_name = 'operators.json'
 user_pools_file_name = 'pools.json'
+user_operators_file_name = 'operators.json'
 history_db_file_name = 'history.db'
 reminder_db_file_name = 'reminders.db'
+
+# 干员数据自动更新间隔（天）：超过该天数后启动/定时检查会联网重建 operators.json
+operators_auto_update_days = 7
 
 # 每个用户在抽卡历史库中最多保留的记录条数（超出后删除最早记录）
 history_max_rows = 2000

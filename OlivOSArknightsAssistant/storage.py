@@ -41,6 +41,11 @@ def get_user_pools_path() -> str:
     return os.path.join(config.plugin_data_dir, config.user_pools_file_name)
 
 
+def get_user_operators_path() -> str:
+    """用户在线更新后的干员数据文件路径。"""
+    return os.path.join(config.plugin_data_dir, config.user_operators_file_name)
+
+
 def get_history_db_path() -> str:
     """抽卡历史 SQLite 数据库路径。"""
     return os.path.join(config.plugin_data_dir, config.history_db_file_name)

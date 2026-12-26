@@ -1,10 +1,11 @@
 """
 干员数据查询与公开招募计算。
 
-数据来自 data/operators.json（scripts/build_operators.py 生成的离线快照）：
-干员基础信息、特性、满级属性、天赋、技能，以及公开招募池标记与公招标签。
+数据来自内置 data/operators.json（CI / scripts/build_operators.py 生成的离线快照）或运行期在线更新写入
+plugin/data/<namespace>/operators.json 的用户数据：干员基础信息、特性、满级属性、天赋、技能，
+以及公开招募池标记与公招标签。
 
-模块导入时只读取 JSON 字符串，首次查询时才解析（满足 OPK 解包目录清理生命周期）。
+模块导入时读取内置 JSON 字符串，首次查询/init 时解析（满足 OPK 解包目录清理生命周期）。
 """
 
 import json
@@ -13,8 +14,20 @@ from pathlib import Path
 
 from . import config
 
-_RAW_TEXT: str | None = None
+_DATA_INFO: dict = {'generated_at': 0, 'source': '', 'builtin': True}
 _OPERATORS: dict[str, dict] | None = None
+
+
+def _read_builtin_raw_text() -> str:
+    try:
+        path = Path(__file__).resolve().parent / 'data' / config.builtin_operators_file_name
+        return path.read_text(encoding='utf-8')
+    except OSError:
+        return ''
+
+
+# 必须在模块导入期读取（OPK 解包目录会在 init 后清理）
+_RAW_TEXT: str = _read_builtin_raw_text()
 
 PROFESSION_TAGS = {
     '先锋干员': '先锋',
@@ -56,20 +69,76 @@ TAG_ALIASES = {
 
 
 def _load_raw_text() -> str:
-    global _RAW_TEXT
-    if _RAW_TEXT is None:
-        path = Path(__file__).resolve().parent / 'data' / config.builtin_operators_file_name
-        _RAW_TEXT = path.read_text(encoding='utf-8')
     return _RAW_TEXT
 
 
-def get_operators() -> dict[str, dict]:
-    """返回全部干员字典 {char_id: operator}（首次调用时解析 JSON）。"""
-    global _OPERATORS
-    if _OPERATORS is None:
-        payload = json.loads(_load_raw_text())
-        _OPERATORS = payload.get('operators') or {}
+def _validate_payload(payload) -> dict[str, dict]:
+    if not isinstance(payload, dict):
+        raise ValueError('干员数据结构异常')
+    entries = payload.get('operators')
+    if not isinstance(entries, dict) or not entries:
+        raise ValueError('干员数据为空或格式异常')
+    for char_id, entry in entries.items():
+        if (
+            not isinstance(entry, dict)
+            or not entry.get('char_id')
+            or not entry.get('name')
+            or not entry.get('rarity')
+            or str(entry.get('char_id')) != str(char_id)
+        ):
+            raise ValueError(f'干员数据条目异常：{char_id}')
+    return entries
+
+
+def apply_operator_payload(payload: dict, builtin: bool = False) -> dict[str, dict]:
+    """校验并替换内存中的干员数据，同时记录 generated_at 等元信息。"""
+    global _OPERATORS, _DATA_INFO
+    entries = _validate_payload(payload)
+    try:
+        generated_at = int(payload.get('generated_at') or 0)
+    except (TypeError, ValueError):
+        generated_at = 0
+    _OPERATORS = entries
+    _DATA_INFO = {
+        'generated_at': generated_at,
+        'source': str(payload.get('source') or ''),
+        'builtin': builtin,
+    }
     return _OPERATORS
+
+
+def load_builtin_operators() -> dict[str, dict]:
+    """重新载入内置干员数据快照。"""
+    text = _load_raw_text()
+    if not text:
+        raise ValueError('内置干员数据不存在或为空')
+    try:
+        payload = json.loads(text)
+    except ValueError as exception_object:
+        raise ValueError(f'内置干员数据解析失败：{exception_object!r}') from exception_object
+    return apply_operator_payload(payload, builtin=True)
+
+
+def get_operators() -> dict[str, dict]:
+    """返回全部干员字典 {char_id: operator}（首次调用时解析内置 JSON）。"""
+    if _OPERATORS is None:
+        return load_builtin_operators()
+    return _OPERATORS
+
+
+def operator_data_info() -> dict:
+    """返回当前生效干员数据的元信息（generated_at / source / 是否内置）。"""
+    get_operators()
+    return dict(_DATA_INFO)
+
+
+def operator_data_generated_at() -> int:
+    """当前生效干员数据的生成时间戳（秒）。"""
+    get_operators()
+    try:
+        return int(_DATA_INFO.get('generated_at') or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def get_operator(char_id: str) -> dict | None:

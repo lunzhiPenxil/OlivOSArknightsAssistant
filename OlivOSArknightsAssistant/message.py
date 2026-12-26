@@ -12,6 +12,7 @@
 - /方舟 box                     查看已获得的干员
 - /方舟 干员 <名称>             查询干员档案（属性/天赋/技能）
 - /方舟 材料 <名称>             查询干员培养材料（精英化/技能/专精）
+- /方舟 干员更新                从公开数据源在线更新干员数据
 - /方舟 公招 <标签...>          公开招募标签组合计算
 - /方舟 理智 <当前理智> [上限]  计算理智回满时间
 - /方舟 合成玉 [天数]           估算可获得合成玉
@@ -32,17 +33,31 @@ import os
 import time
 from datetime import datetime, timedelta
 
-from . import calc, config, gacha, guess, history, image, operators, pools_update, reminders, storage, utils
+from . import (
+    calc,
+    config,
+    gacha,
+    guess,
+    history,
+    image,
+    operators,
+    operators_update,
+    pools_update,
+    reminders,
+    storage,
+    utils,
+)
 
 
 def handle_init(plugin_event, Proc) -> None:
-    """插件 init：准备可写数据目录、默认全局配置、历史库，并载入用户更新的卡池数据。"""
+    """插件 init：准备可写数据目录、默认全局配置、历史库，并载入用户更新的卡池与干员数据。"""
     utils.set_runtime_proc(Proc)
     storage.ensure_data_dir()
     storage.ensure_global_config()
     history.init_db()
     reminders.init_db()
     _load_user_pools(Proc)
+    _load_user_operators(Proc)
     utils.info_log(Proc, '明日方舟助手 init 完成')
 
 
@@ -80,6 +95,42 @@ def _load_user_pools(Proc) -> None:
         utils.error_log(Proc, f'读取用户卡池数据失败，继续使用内置卡池：{exception_object!r}')
         return
     utils.info_log(Proc, f'已载入用户卡池数据（{len(gacha.list_pools())} 个卡池）')
+
+
+def _load_user_operators(Proc) -> None:
+    """init 时载入内置干员数据，并在用户目录存在更新的 operators.json 时覆盖。"""
+    builtin_ok = True
+    try:
+        operators.load_builtin_operators()
+    except Exception as exception_object:
+        builtin_ok = False
+        utils.error_log(Proc, f'载入内置干员数据失败：{exception_object!r}')
+    builtin_generated_at = 0
+    if builtin_ok:
+        try:
+            builtin_generated_at = operators.operator_data_generated_at()
+        except Exception:
+            builtin_generated_at = 0
+    user_operators_path = storage.get_user_operators_path()
+    if not os.path.isfile(user_operators_path):
+        return
+    payload = utils.read_json_file(user_operators_path, None, kind='干员数据')
+    if not isinstance(payload, dict):
+        utils.error_log(Proc, '用户干员数据损坏，继续使用内置干员数据')
+        return
+    try:
+        generated_at = int(payload.get('generated_at') or 0)
+    except (TypeError, ValueError):
+        generated_at = 0
+    if builtin_ok and generated_at <= builtin_generated_at:
+        utils.info_log(Proc, '内置干员数据不早于用户数据，使用内置干员数据')
+        return
+    try:
+        entries = operators.apply_operator_payload(payload)
+    except ValueError as exception_object:
+        utils.error_log(Proc, f'用户干员数据无效，继续使用内置干员数据：{exception_object!r}')
+        return
+    utils.info_log(Proc, f'已载入用户干员数据（{len(entries)} 名干员，生成时间戳 {generated_at}）')
 
 
 def get_state_pool(state: dict) -> gacha.Pool:
@@ -133,6 +184,7 @@ def build_help_text(pool: gacha.Pool) -> str:
         '/方舟 box — 查看已获得的干员',
         '/方舟 干员 <名称> — 查询干员档案（属性/天赋/技能）',
         '/方舟 材料 <名称> — 查询干员培养材料（精英化/技能/专精）',
+        '/方舟 干员更新 — 从公开数据源在线更新干员数据',
         '/方舟 公招 <标签...> — 公开招募标签组合计算',
         '/方舟 理智 <当前理智> [上限] — 计算理智回满时间',
         '/方舟 合成玉 [天数] — 估算可获得合成玉',
@@ -370,6 +422,50 @@ def check_and_update_pools(Proc, force: bool = False) -> None:
         return
     note = '' if saved else '（写入文件失败，仅本次运行有效）'
     utils.info_log(Proc, f'自动更新卡池完成：{len(pools)} 个开放卡池{note}')
+
+
+def refresh_operators(Proc) -> tuple[dict, bool]:
+    """抓取最新干员数据、热替换内存数据并写入用户目录；返回 (operators, 文件是否写入成功)。"""
+    payload = operators_update.fetch_operator_payload()
+    entries = operators.apply_operator_payload(payload)
+    saved = utils.save_json_file(storage.get_user_operators_path(), payload, kind='干员数据')
+    return entries, saved
+
+
+def check_and_update_operators(Proc, force: bool = False) -> None:
+    """定时任务入口：干员数据过期（默认 7 天）或 force 时联网重建（失败保留旧数据）。"""
+    if not force:
+        try:
+            generated_at = operators.operator_data_generated_at()
+        except Exception as exception_object:
+            utils.error_log(Proc, f'读取干员数据元信息失败：{exception_object!r}')
+            generated_at = 0
+        interval_seconds = max(1, int(config.operators_auto_update_days)) * 86400
+        age = time.time() - generated_at
+        if generated_at > 0 and 0 <= age < interval_seconds:
+            utils.debug_log(Proc, '干员数据仍在有效期内，跳过自动更新')
+            return
+    try:
+        entries, saved = refresh_operators(Proc)
+    except Exception as exception_object:
+        utils.error_log(Proc, f'自动更新干员数据失败：{exception_object!r}')
+        return
+    note = '' if saved else '（写入文件失败，仅本次运行有效）'
+    utils.info_log(Proc, f'自动更新干员数据完成：{len(entries)} 名干员{note}')
+
+
+def handle_operator_update(plugin_event, Proc) -> None:
+    """在线更新干员数据：抓取公开数据源 → 热替换内存数据 → 写入用户数据目录。"""
+    try:
+        entries, saved = refresh_operators(Proc)
+    except Exception as exception_object:
+        utils.error_log(Proc, f'干员数据更新失败：{exception_object!r}')
+        utils.reply_message(plugin_event, f'干员数据更新失败：{exception_object}\n已保留原有干员数据')
+        return
+    lines = [f'干员数据更新完成，共载入 {len(entries)} 名干员']
+    if not saved:
+        lines.append('（提示：写入文件失败，仅本次运行有效）')
+    utils.reply_message(plugin_event, '\n'.join(lines))
 
 
 def handle_pool_update(plugin_event, Proc) -> None:
@@ -912,6 +1008,9 @@ def dispatch_message(plugin_event, Proc) -> None:
         return
     if subcommand.casefold() in ('box',):
         handle_box(plugin_event, Proc)
+        return
+    if subcommand in ('干员更新', '更新干员'):
+        handle_operator_update(plugin_event, Proc)
         return
     if subcommand in ('干员', '干员查询'):
         handle_operator(plugin_event, Proc, argument)

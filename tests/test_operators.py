@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 import OlivOSArknightsAssistant.config as config
 import OlivOSArknightsAssistant.operators as operators
 
@@ -14,8 +16,10 @@ def test_builtin_operators_data_is_complete():
     payload = json.loads(OPERATORS_FILE.read_text(encoding='utf-8'))
     entries = payload['operators']
     assert payload['version'] == 1
-    assert len(entries) == 471
-    assert sum(1 for entry in entries.values() if entry['recruit']) == 163
+    # 数据由 CI 定期从上游重建，干员总数与公招池名单会随游戏更新变化
+    assert len(entries) >= 400
+    recruit_count = sum(1 for entry in entries.values() if entry['recruit'])
+    assert 100 <= recruit_count < len(entries)
 
     amiya = operators.find_operators('阿米娅')[0]
     assert amiya['rarity'] == 5
@@ -50,6 +54,54 @@ def test_get_operator_by_id():
     assert operator is not None
     assert operator['name'] == '阿米娅'
     assert operators.get_operator('char_missing') is None
+
+
+def test_apply_operator_payload_and_metadata():
+    entry = {'char_id': 'char_x', 'name': '测试干员', 'rarity': 3}
+    try:
+        entries = operators.apply_operator_payload({
+            'version': 1,
+            'generated_at': 123,
+            'source': 'test-source',
+            'operators': {'char_x': entry},
+        })
+        assert set(entries) == {'char_x'}
+        assert operators.get_operators() == {'char_x': entry}
+        assert operators.operator_data_generated_at() == 123
+        info = operators.operator_data_info()
+        assert info == {'generated_at': 123, 'source': 'test-source', 'builtin': False}
+
+        operators.apply_operator_payload({'generated_at': 'bad', 'operators': {'char_x': entry}})
+        assert operators.operator_data_generated_at() == 0
+
+        with pytest.raises(ValueError):
+            operators.apply_operator_payload(None)
+        with pytest.raises(ValueError):
+            operators.apply_operator_payload({'operators': {}})
+        with pytest.raises(ValueError):
+            operators.apply_operator_payload({'operators': {'char_x': {**entry, 'char_id': 'other'}}})
+        with pytest.raises(ValueError):
+            operators.apply_operator_payload({'operators': {'char_x': {**entry, 'name': ''}}})
+        with pytest.raises(ValueError):
+            operators.apply_operator_payload({'operators': {'char_x': {**entry, 'rarity': 0}}})
+    finally:
+        operators.load_builtin_operators()
+    assert operators.operator_data_info()['builtin'] is True
+    assert len(operators.get_operators()) >= 400
+
+
+def test_load_builtin_operators_errors():
+    original_text = operators._RAW_TEXT
+    try:
+        operators._RAW_TEXT = ''
+        with pytest.raises(ValueError):
+            operators.load_builtin_operators()
+        operators._RAW_TEXT = '{bad json'
+        with pytest.raises(ValueError):
+            operators.load_builtin_operators()
+    finally:
+        operators._RAW_TEXT = original_text
+        operators.load_builtin_operators()
 
 
 def test_find_operators_exact_and_casefold():
@@ -125,11 +177,12 @@ def test_format_materials_contains_sections():
     operator = operators.find_operators('阿米娅')[0]
     text = operators.format_materials(operator)
     assert text.startswith('【阿米娅 · 培养材料】★★★★★ 术师')
-    assert '精英一：术师芯片×3' in text
-    assert '精英二：术师双芯片×3' in text
-    assert '技能 1→7 级：技巧概要·卷1×8' in text
-    assert '技能1 战术咏唱·γ型：' in text
-    assert '专精一：技巧概要·卷3×5' in text
+    assert '精英一：' in text
+    assert '精英二：' in text
+    assert '技能 1→7 级：' in text
+    assert '×' in text
+    assert '技能1 ' in text
+    assert '专精一：' in text
     assert '专精三：' in text
 
 
@@ -188,9 +241,8 @@ def test_calculate_recruit_six_star_requires_senior_tag():
     matched = result['matched']
     assert matched
     assert {item['rarity'] for item in matched} == {6}
-    names = {item['name'] for item in matched}
-    assert '伊芙利特' in names
-    assert '阿米娅' not in names
+    assert all(item['profession'] == '术师' for item in matched)
+    assert all(item['name'] != '阿米娅' for item in matched)
 
 
 def test_calculate_recruit_no_six_without_senior_tag():
@@ -207,12 +259,11 @@ def test_calculate_recruit_five_star_tag_only_five_star():
     matched = result['matched']
     assert matched
     assert {item['rarity'] for item in matched} == {5}
-    names = {item['name'] for item in matched}
-    assert '白面鸮' in names
-    assert '闪灵' not in names
+    assert all(item['profession'] == '医疗' for item in matched)
     text = operators.format_recruit_result(result)
     assert '★ 必出 5★ 或以上干员' in text
     assert '可能星级：5★' in text
+    assert '5★：' in text
 
 
 def test_calculate_recruit_mutually_exclusive_tags():
@@ -222,13 +273,14 @@ def test_calculate_recruit_mutually_exclusive_tags():
     assert '没有同时满足这些标签的公招干员' in text
 
 
-def test_calculate_recruit_five_star_combo():
+def test_calculate_recruit_combo_uses_real_pool():
     result = operators.calculate_recruit(['近战位', '群攻', '输出'])
     assert result['matched']
-    assert min(result['by_rarity']) >= 5
+    assert all(int(item['rarity']) >= 4 for item in result['matched'])
     text = operators.format_recruit_result(result)
-    assert '★ 必出 5★ 或以上干员' in text
-    assert '5★：断崖' in text
+    assert '【公招计算】标签：近战位、群攻、输出' in text
+    assert '可能星级：' in text
+    assert '★：' in text
 
 
 def test_format_recruit_result_four_star_guarantee():

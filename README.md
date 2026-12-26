@@ -16,6 +16,7 @@ OlivOS 平台上的明日方舟助手机器人插件。已完成四期规划：�
 | `/方舟 box` | 查看已获得的干员（按稀有度去重，含获得次数） |
 | `/方舟 干员 <名称>` | 查询干员档案：特性、满级属性、天赋、技能（支持中文名/英文名/干员 ID/子串） |
 | `/方舟 材料 <名称>` | 查询干员培养材料：精英化、技能 1→7 级、技能专精消耗（别名：培养、养成） |
+| `/方舟 干员更新` | 从公开数据源在线更新干员档案/公招/材料数据（别名：更新干员） |
 | `/方舟 公招 <标签...>` | 公开招募标签组合计算（1~3 个标签；支持简称如 近战/术师/资深） |
 | `/方舟 理智 <当前理智> [上限]` | 计算理智回满所需时间与预计回满时刻（默认上限 135，每 6 分钟恢复 1 点） |
 | `/方舟 合成玉 [天数]` | 估算指定天数可获得的合成玉（日常 100/天 + 周常 500/周 + 剿灭 1800/周，默认 7 天） |
@@ -64,6 +65,7 @@ OlivOS 平台上的明日方舟助手机器人插件。已完成四期规划：�
 - 头像缓存：`plugin/data/OlivOSArknightsAssistant/avatar/<char_id>.png`
 - 单抽立绘缓存：`plugin/data/OlivOSArknightsAssistant/art/<char_id>.png`
 - 在线更新的卡池数据：`plugin/data/OlivOSArknightsAssistant/pools.json`（存在时覆盖内置卡池）
+- 在线更新的干员数据：`plugin/data/OlivOSArknightsAssistant/operators.json`（比内置数据更新时覆盖内置干员数据）
 - 抽卡记录与统计：`plugin/data/OlivOSArknightsAssistant/history.db`（SQLite，每用户最多保留 2000 条）
 - 理智/签到提醒：`plugin/data/OlivOSArknightsAssistant/reminders.db`（SQLite）
 - 用户保底状态与当前选中卡池：存放在 OlivOS 用户配置数据库（`Proc.database`），命名空间 `OlivOSArknightsAssistant`，键 `gacha_state`
@@ -76,11 +78,12 @@ OlivOS 平台上的明日方舟助手机器人插件。已完成四期规划：�
 
 ### 自动更新与定时任务
 
-插件通过 OlivOS `scheduleAPI` 声明三个定时任务（需要支持 `scheduleAPI` 的核心；旧版核心会跳过定时任务，仍可手动更新卡池，但提醒不会自动发送）：
+插件通过 OlivOS `scheduleAPI` 声明四个定时任务（需要支持 `scheduleAPI` 的核心；旧版核心会跳过定时任务，仍可手动更新卡池/干员数据，但提醒不会自动发送）：
 
 - 每天 16:05（宿主调度时区）自动抓取并更新卡池数据
 - 启动后立即检查一次，之后每小时检查：若当前卡池已全部过期则自动更新
 - 启动后立即检查一次，之后每分钟检查一次到期的理智/签到提醒并主动发送
+- 启动后立即检查一次，之后每小时检查一次干员数据是否过期（默认 7 天），过期时重建 `operators.json`
 
 自动更新成功后写入 `plugin/data/OlivOSArknightsAssistant/pools.json`（重载后 `init` 优先载入）；更新失败只记录日志并保留原有卡池数据。
 也可以随时手动发送 `/方舟 卡池更新`，或重新生成内置快照：
@@ -91,16 +94,24 @@ python scripts/build_pool.py
 
 数据来源：PRTS `weedy.prts.wiki/gacha_table.json`、`Kengxxiao/ArknightsGameData` 的 `gacha_table.json`（jsDelivr 镜像，失败时回退 gh-proxy）、PRTS Wiki `cargoquery` 接口（干员中文/英文名、职业、阵营）。
 
-## 内置干员与公招数据
+## 干员与公招数据
 
-内置干员档案位于 `OlivOSArknightsAssistant/data/operators.json`（471 名干员，其中公开招募池 163 名），包含基础信息、特性、满级属性、天赋、7 级技能、培养材料（精英化/技能升级/专精）与公招标记，离线可用。
-如需更新到最新版本，运行：
+干员档案 `OlivOSArknightsAssistant/data/operators.json`（构建时约 471 名干员，其中公开招募池 163 名）包含基础信息、特性、满级属性、天赋、7 级技能、培养材料（精英化/技能升级/专精）与公招标记，离线可用。
+
+该文件**不纳入版本控制**：CI 在测试前自动运行 `scripts/build_operators.py` 生成，并把同一份产物打包进 OPK / 发布附件。除 push / PR / tag 触发外，CI 还会每天 UTC 20:00（北京时间 04:00）定时运行，自动重新生成干员数据、跑测试并产出最新 OPK artifact。本地开发、测试或手动打包前需要先生成：
 
 ```bash
 python scripts/build_operators.py
 ```
 
-数据来源：`Kengxxiao/ArknightsGameData` 的 `character_table.json`、`skill_table.json`、`gacha_table.json`（公招名单）、`item_table.json`（材料名称）（jsDelivr 镜像，失败时回退 gh-proxy），以及 PRTS Wiki `cargoquery` 接口（英文名、子职业、阵营）。
+数据来源：`Kengxxiao/ArknightsGameData` 的 `character_table.json`、`skill_table.json`、`gacha_table.json`（公招名单）、`item_table.json`（材料名称）（jsDelivr 镜像，失败时回退 gh-proxy），以及 PRTS Wiki `cargoquery` 接口（英文名、子职业、阵营）。构建脚本对下载与 PRTS 请求内置重试，失败时直接退出并让 CI 失败，避免产出缺失字段的数据。
+
+### 运行期自动更新
+
+- 启动时先载入内置快照；若用户目录存在 `plugin/data/<ns>/operators.json` 且其 `generated_at` 比内置更新，则使用用户数据
+- 通过 `scheduleAPI` 声明每小时检查任务（启动/重载后立即检查一次）：当前生效数据的生成时间超过 `config.operators_auto_update_days`（默认 7 天）时，自动抓取公开数据源重建并热替换内存数据，同时原子写入用户目录的 `operators.json`；有效期内只做本地判断，不联网
+- 也可随时发送 `/方舟 干员更新`（或 `/方舟 更新干员`）手动更新；需要核心支持 `scheduleAPI`，旧核心仍可手动更新
+- 单次在线重建需要下载约 30MB 的数据表（干员表、技能表、物品表、卡池表）并请求 PRTS 干员元数据，比卡池更新重；更新失败只记录日志并保留原有数据，不会影响查询与抽卡
 
 ## 安装 / 部署
 
@@ -116,7 +127,10 @@ python <skill目录>/scripts/package_opk.py OlivOSArknightsAssistant -o dist --s
 
 ## 开发与测试
 
+测试前需先生成未入库的干员数据（CI 会自动执行）：
+
 ```powershell
+python scripts/build_operators.py
 $env:OLIVOS_SOURCE = 'D:\MyProject\run\OlivOS-dev'
 python -m pytest tests -q
 ```

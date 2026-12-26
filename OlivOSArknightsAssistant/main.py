@@ -55,3 +55,9 @@ class Event:
         def reminder_tick(Proc):
             """启动后立即检查一次，之后每分钟发送到期的理智/签到提醒。"""
             message.check_reminders(Proc)
+
+        @staticmethod
+        @scheduleAPI.interval(id='operator_auto_check', hours=1, run_on_start=True)
+        def operator_auto_check(Proc):
+            """启动后立即检查一次，之后每小时检查：干员数据过期（默认 7 天）时自动更新。"""
+            message.check_and_update_operators(Proc)

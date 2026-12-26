@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "olivos-plugin-OlivOSArknightsAssistant"
-version = "0.4.0"
-description = "明日方舟助手：模拟抽卡、干员与公招查询、理智/合成玉计算、提醒与猜干员"
+version = "0.5.0"
+description = "明日方舟助手：模拟抽卡、干员与公招查询（在线更新）、理智/合成玉计算、提醒与猜干员"
 readme = "README.md"
 requires-python = ">=3.7"
 authors = []

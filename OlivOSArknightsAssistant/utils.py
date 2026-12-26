@@ -107,6 +107,14 @@ def get_group_id_from_event(plugin_event) -> str:
     return safe_str(getattr(data, 'group_id', '') or '')
 
 
+def get_user_key(plugin_event) -> str:
+    """用于抽卡历史存储的用户键（平台:用户 ID）；取不到用户 ID 时返回空字符串。"""
+    user_id = get_sender_id_from_event(plugin_event)
+    if not user_id:
+        return ''
+    return f'{get_platform_from_event(plugin_event)}:{user_id}'
+
+
 def get_current_bot_target_ids(plugin_event) -> list[str]:
     """返回所有可用于指名当前 Bot 的账号 ID（self_id、bot_info.id）。"""
     target_id_list = []

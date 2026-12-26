@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ import OlivOSArknightsAssistant.gacha as gacha
 import OlivOSArknightsAssistant.image as image
 import OlivOSArknightsAssistant.main as plugin_main
 import OlivOSArknightsAssistant.message as message
+import OlivOSArknightsAssistant.pools_update as pools_update
 import OlivOSArknightsAssistant.storage as storage
 import OlivOSArknightsAssistant.utils as utils
 
@@ -37,7 +39,7 @@ def test_plugin_ships_no_optional_ui():
     assert not (PLUGIN_ROOT / 'gui.py').exists()
     assert not (PLUGIN_ROOT / 'webui.py').exists()
     assert not (PLUGIN_ROOT / 'webui').exists()
-    assert (PLUGIN_ROOT / 'data' / 'pool.json').is_file()
+    assert (PLUGIN_ROOT / 'data' / 'pools.json').is_file()
 
 
 def test_event_callbacks_exposed():
@@ -263,3 +265,142 @@ def test_image_reply_disables_log_for_base64(monkeypatch):
     plugin_main.Event.group_message(event, proc)
     assert event.reply_kwargs[-1].get('flag_log') is False
     assert event.replies[-1].startswith('[OP:image,file=base64://')
+
+
+def test_pool_list_and_switch_commands():
+    proc = FakeProc()
+    pools = gacha.list_pools()
+    event = FakeEvent(message='/方舟 卡池')
+    plugin_main.Event.group_message(event, proc)
+    reply_text = event.replies[-1]
+    assert '卡池列表' in reply_text
+    assert pools[0].name in reply_text
+
+    if len(pools) < 2:
+        pytest.skip('内置卡池不足 2 个')
+    event_switch = FakeEvent(message='/方舟 卡池 2')
+    plugin_main.Event.group_message(event_switch, proc)
+    assert f'已切换到卡池：{pools[1].name}' in event_switch.replies[-1]
+    state = next(iter(proc.database.user_configs.values()))
+    assert state['selected_pool_id'] == pools[1].pool_id
+
+    event_switch2 = FakeEvent(message=f'/方舟 卡池 {pools[0].name}')
+    plugin_main.Event.group_message(event_switch2, proc)
+    assert f'已切换到卡池：{pools[0].name}' in event_switch2.replies[-1]
+
+
+def test_pool_switch_not_found():
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 卡池 不存在的池子')
+    plugin_main.Event.group_message(event, proc)
+    assert '没有找到卡池' in event.replies[-1]
+
+
+def test_draw_uses_selected_pool():
+    proc = FakeProc()
+    pools = gacha.list_pools()
+    if len(pools) < 2:
+        pytest.skip('内置卡池不足 2 个')
+    switch_event = FakeEvent(message='/方舟 卡池 2')
+    plugin_main.Event.group_message(switch_event, proc)
+    draw_event = FakeEvent(message='/方舟 单抽 文字')
+    plugin_main.Event.group_message(draw_event, proc)
+    assert pools[1].name in draw_event.replies[-1]
+
+
+def test_draw_records_history_and_history_commands():
+    proc = FakeProc()
+    draw_event = FakeEvent(message='/方舟 十连 文字')
+    plugin_main.Event.group_message(draw_event, proc)
+
+    record_event = FakeEvent(message='/方舟 记录 5')
+    plugin_main.Event.group_message(record_event, proc)
+    records_text = record_event.replies[-1]
+    assert '最近抽卡记录' in records_text
+    assert '累计 10 抽' in records_text
+
+    stats_event = FakeEvent(message='/方舟 统计')
+    plugin_main.Event.group_message(stats_event, proc)
+    stats_text = stats_event.replies[-1]
+    assert '寻访统计' in stats_text
+    assert '累计抽卡：10 抽' in stats_text
+
+    box_event = FakeEvent(message='/方舟 box')
+    plugin_main.Event.group_message(box_event, proc)
+    assert '干员 Box' in box_event.replies[-1]
+
+
+def test_history_commands_when_empty_and_invalid():
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 记录')
+    plugin_main.Event.group_message(event, proc)
+    assert '还没有抽卡记录' in event.replies[-1]
+
+    stats_event = FakeEvent(message='/方舟 统计')
+    plugin_main.Event.group_message(stats_event, proc)
+    assert '还没有抽卡记录' in stats_event.replies[-1]
+
+    box_event = FakeEvent(message='/方舟 box')
+    plugin_main.Event.group_message(box_event, proc)
+    assert '还没有获得任何干员' in box_event.replies[-1]
+
+    bad_event = FakeEvent(message='/方舟 记录 abc')
+    plugin_main.Event.group_message(bad_event, proc)
+    assert '用法' in bad_event.replies[-1]
+
+
+def test_pool_update_command_success(monkeypatch):
+    proc = FakeProc()
+    new_pool = {
+        'pool_id': 'TEST_UPDATE',
+        'name': '更新测试池',
+        'rule_type': 'SINGLE',
+        'operators': {'3': [{'char_id': 'char_t', 'name': '测试三星'}]},
+    }
+    monkeypatch.setattr(pools_update, 'fetch_active_pools', lambda timeout=None: [new_pool])
+    event = FakeEvent(message='/方舟 卡池更新')
+    try:
+        plugin_main.Event.group_message(event, proc)
+        assert '卡池更新完成' in event.replies[-1]
+        assert '更新测试池' in event.replies[-1]
+        assert gacha.default_pool().pool_id == 'TEST_UPDATE'
+        saved_path = storage.get_user_pools_path()
+        assert os.path.isfile(saved_path)
+        with open(saved_path, encoding='utf-8') as file_object:
+            saved = json.load(file_object)
+        assert saved['pools'][0]['pool_id'] == 'TEST_UPDATE'
+    finally:
+        gacha.load_builtin_pools()
+
+
+def test_pool_update_command_failure(monkeypatch):
+    def broken(timeout=None):
+        raise RuntimeError('网络错误')
+
+    monkeypatch.setattr(pools_update, 'fetch_active_pools', broken)
+    original_ids = [pool.pool_id for pool in gacha.list_pools()]
+    event = FakeEvent(message='/方舟 卡池更新')
+    plugin_main.Event.group_message(event, FakeProc())
+    assert '卡池更新失败' in event.replies[-1]
+    assert [pool.pool_id for pool in gacha.list_pools()] == original_ids
+
+
+def test_init_loads_user_pools():
+    try:
+        storage.ensure_data_dir()
+        payload = {
+            'version': 1,
+            'pools': [
+                {
+                    'pool_id': 'USER_POOL',
+                    'name': '用户池',
+                    'rule_type': 'SINGLE',
+                    'operators': {'3': [{'char_id': 'char_u', 'name': '三星'}]},
+                }
+            ],
+        }
+        assert utils.save_json_file(storage.get_user_pools_path(), payload) is True
+        plugin_main.Event.init(FakeEvent(), FakeProc())
+        assert gacha.default_pool().pool_id == 'USER_POOL'
+    finally:
+        gacha.load_builtin_pools()

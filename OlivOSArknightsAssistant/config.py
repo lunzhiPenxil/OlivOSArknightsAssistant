@@ -14,7 +14,12 @@ plugin_data_dir = os.path.join('plugin', 'data', plugin_name)
 global_config_file_name = 'global_config.json'
 avatar_folder_name = 'avatar'
 art_folder_name = 'art'
-builtin_pool_file_name = 'pool.json'
+builtin_pools_file_name = 'pools.json'
+user_pools_file_name = 'pools.json'
+history_db_file_name = 'history.db'
+
+# 每个用户在抽卡历史库中最多保留的记录条数（超出后删除最早记录）
+history_max_rows = 2000
 
 # 用户保底状态保存在 Proc.database 中的配置项名称。
 user_state_config_key = 'gacha_state'

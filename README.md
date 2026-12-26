@@ -1,13 +1,19 @@
 # OlivOSArknightsAssistant
 
-OlivOS 平台上的明日方舟助手机器人插件。当前已完成一期「模拟抽卡」：支持单抽与十连、图片模式与纯文字模式。
+OlivOS 平台上的明日方舟助手机器人插件。当前已完成二期「卡池与记录」：多卡池切换与在线更新、抽卡记录/统计/Box，以及一期的模拟抽卡（单抽/十连、图片/文字模式）。
 
 ## 功能
 
 | 指令 | 说明 |
 | --- | --- |
-| `/方舟 单抽 [图片\|文字]` | 单抽 1 次 |
-| `/方舟 十连 [图片\|文字]` | 十连 10 次 |
+| `/方舟 单抽 [图片\|文字]` | 在当前卡池单抽 1 次 |
+| `/方舟 十连 [图片\|文字]` | 在当前卡池十连 10 次 |
+| `/方舟 卡池` | 查看可用卡池列表（标注当前选中） |
+| `/方舟 卡池 <编号\|名称>` | 切换当前抽卡卡池 |
+| `/方舟 卡池更新` | 从公开数据源在线更新卡池数据 |
+| `/方舟 记录 [条数]` | 查看最近抽卡记录（默认 10 条，1~30） |
+| `/方舟 统计` | 查看寻访统计（各星级数量/占比、UP 数、平均 6★ 间隔） |
+| `/方舟 box` | 查看已获得的干员（按稀有度去重，含获得次数） |
 | `/方舟 状态` | 查看当前卡池、默认输出模式与保底进度 |
 | `/方舟 帮助` | 查看指令与当前卡池 UP 信息 |
 
@@ -22,12 +28,15 @@ OlivOS 平台上的明日方舟助手机器人插件。当前已完成一期「�
   - 基础概率 6★ 2% / 5★ 8% / 4★ 50% / 3★ 40%
   - 连续 50 次未出 6★ 后，下一抽起 6★ 概率每抽 +2%，直至 100%（第 99 抽必出）
   - 新寻访特惠：每个卡池前 10 次寻访内必得 1 名 5★ 或以上干员（每池一次）
-  - UP 干员：6★ 占该稀有度 50%，5★ 占 50%
+  - UP 干员比例按卡池数据生效（如标准池 6★ 占 50%、限定池 70% 等），并支持加权干员（weightUp）
+  - 保底分组：标准寻访（NORMAL/SINGLE）共享 6★ 保底计数（跨池继承，出 6★ 重置）；中坚寻访（CLASSIC*）独立一组；限定寻访、联合行动等其他卡池按池独立计数；同组换池保留 6★ 计数、重置新寻访特惠
   - 保底计数按用户（平台 + 用户 ID）持久化，出 6★ 后重置
 
-## 配置
+## 配置与数据文件
 
-首次加载插件后会在 OlivOS 运行目录生成 `plugin/data/OlivOSArknightsAssistant/global_config.json`：
+首次加载插件后会在 OlivOS 运行目录生成以下文件：
+
+- `plugin/data/OlivOSArknightsAssistant/global_config.json`：
 
 ```json
 {
@@ -36,23 +45,24 @@ OlivOS 平台上的明日方舟助手机器人插件。当前已完成一期「�
 }
 ```
 
-- `default_output_mode`：`image`（图片，默认）或 `text`（纯文字）
-- `avatar_enable`：图片模式是否使用干员头像（`false` 时使用纯色卡片且不联网下载）
+  - `default_output_mode`：`image`（图片，默认）或 `text`（纯文字）
+  - `avatar_enable`：图片模式是否使用干员头像（`false` 时使用纯色卡片且不联网下载）
 - 头像缓存：`plugin/data/OlivOSArknightsAssistant/avatar/<char_id>.png`
-- 用户保底状态：存放在 OlivOS 用户配置数据库（`Proc.database`），命名空间 `OlivOSArknightsAssistant`，键 `gacha_state`
+- 单抽立绘缓存：`plugin/data/OlivOSArknightsAssistant/art/<char_id>.png`
+- 在线更新的卡池数据：`plugin/data/OlivOSArknightsAssistant/pools.json`（存在时覆盖内置卡池）
+- 抽卡记录与统计：`plugin/data/OlivOSArknightsAssistant/history.db`（SQLite，每用户最多保留 2000 条）
+- 用户保底状态与当前选中卡池：存放在 OlivOS 用户配置数据库（`Proc.database`），命名空间 `OlivOSArknightsAssistant`，键 `gacha_state`
 
 ## 内置卡池数据
 
-一期内置当前标准寻访卡池「现实之上六百米」（`SINGLE_80_0_3`），数据位于 `OlivOSArknightsAssistant/data/pool.json`，离线可用。
-需要更新卡池时运行：
+内置数据位于 `OlivOSArknightsAssistant/data/pools.json`，包含构建时开放的全部卡池（标准寻访优先排序），离线可用。
+需要更新时可在聊天中发送 `/方舟 卡池更新`（从公开数据源在线拉取并写入用户数据目录），或重新生成内置数据：
 
 ```bash
 python scripts/build_pool.py
-# 可选：指定卡池 ID 或复用本地缓存
-python scripts/build_pool.py --pool-id SINGLE_80_0_3 --cache-dir .cache/gamedata
 ```
 
-数据来源：PRTS Wiki `gacha_table.json` 与 `Kengxxiao/ArknightsGameData` 的 `gacha_table.json` / `character_table.json`。
+数据来源：PRTS `weedy.prts.wiki/gacha_table.json`、`Kengxxiao/ArknightsGameData` 的 `gacha_table.json`（jsDelivr 镜像，失败时回退 gh-proxy）、PRTS Wiki `cargoquery` 接口（干员中文/英文名、职业、阵营）。
 
 ## 安装 / 部署
 
@@ -82,7 +92,6 @@ python -m ruff check .
 
 ## 计划
 
-- 二期：多卡池切换与列表、卡池在线更新、限定池/联合行动规则、抽卡历史统计、Box 查询
 - 三期：干员档案/技能/材料查询、公招标签计算器
 - 四期：合成玉/理智计算、理智/签到提醒、猜干员小游戏
 

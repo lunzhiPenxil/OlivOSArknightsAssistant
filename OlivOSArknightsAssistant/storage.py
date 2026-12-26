@@ -36,6 +36,16 @@ def get_global_config_path() -> str:
     return os.path.join(config.plugin_data_dir, config.global_config_file_name)
 
 
+def get_user_pools_path() -> str:
+    """用户在线更新后的卡池数据文件路径。"""
+    return os.path.join(config.plugin_data_dir, config.user_pools_file_name)
+
+
+def get_history_db_path() -> str:
+    """抽卡历史 SQLite 数据库路径。"""
+    return os.path.join(config.plugin_data_dir, config.history_db_file_name)
+
+
 def ensure_data_dir() -> None:
     """初始化数据目录（包含头像与立绘缓存目录）。"""
     try:

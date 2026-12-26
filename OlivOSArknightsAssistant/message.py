@@ -4,6 +4,12 @@
 指令：
 - /方舟 单抽 [图片|文字]
 - /方舟 十连 [图片|文字]
+- /方舟 卡池                    查看可用卡池列表
+- /方舟 卡池 <编号|名称>        切换当前抽卡卡池
+- /方舟 卡池更新                从公开数据源在线更新卡池
+- /方舟 记录 [条数]             查看最近抽卡记录
+- /方舟 统计                    查看寻访统计
+- /方舟 box                     查看已获得的干员
 - /方舟 状态
 - /方舟 帮助
 
@@ -12,15 +18,19 @@ default_output_mode 字段，命令参数可以临时覆盖。
 """
 
 import base64
+import os
+import time
 
-from . import config, gacha, image, storage, utils
+from . import config, gacha, history, image, pools_update, storage, utils
 
 
 def handle_init(plugin_event, Proc) -> None:
-    """插件 init：准备可写数据目录与默认全局配置。"""
+    """插件 init：准备可写数据目录、默认全局配置、历史库，并载入用户更新的卡池数据。"""
     utils.set_runtime_proc(Proc)
     storage.ensure_data_dir()
     storage.ensure_global_config()
+    history.init_db()
+    _load_user_pools(Proc)
     utils.info_log(Proc, '明日方舟助手 init 完成')
 
 
@@ -42,6 +52,28 @@ def handle_group_message(plugin_event, Proc) -> None:
 def handle_save(plugin_event, Proc) -> None:
     """用户保底状态已实时写入 Proc.database，保存事件无需额外落盘。"""
     utils.debug_log(Proc, '明日方舟助手 save 事件完成')
+
+
+def _load_user_pools(Proc) -> None:
+    """若用户目录存在在线更新过的卡池数据文件，则用它替换内置卡池。"""
+    user_pools_path = storage.get_user_pools_path()
+    if not os.path.isfile(user_pools_path):
+        return
+    payload = utils.read_json_file(user_pools_path, None, kind='卡池数据')
+    if payload is None:
+        return
+    try:
+        gacha.apply_pool_payload(payload)
+    except (ValueError, KeyError, TypeError) as exception_object:
+        utils.error_log(Proc, f'读取用户卡池数据失败，继续使用内置卡池：{exception_object!r}')
+        return
+    utils.info_log(Proc, f'已载入用户卡池数据（{len(gacha.list_pools())} 个卡池）')
+
+
+def get_state_pool(state: dict) -> gacha.Pool:
+    """取用户当前选择的卡池；找不到（如卡池已下线）时回退到默认卡池。"""
+    pool = gacha.get_pool(state.get('selected_pool_id'))
+    return pool if pool is not None else gacha.default_pool()
 
 
 def resolve_output_mode(argument: str, global_config: dict):
@@ -70,50 +102,62 @@ def build_text_result(pool: gacha.Pool, results: list, state: dict) -> str:
             counter[operator.name] = counter.get(operator.name, 0) + 1
         detail = '、'.join(f'{name} ×{number}' if number > 1 else name for name, number in counter.items())
         lines.append(f'{"★" * rarity} {detail}')
-    lines.append(f'连续未出6★：{state["pity_6"]} 抽 · 下次6★概率：{gacha.six_star_rate(state["pity_6"]):.0%}')
+    group = gacha.get_pity_group(state, pool)
+    lines.append(f'连续未出6★：{group["pity_6"]} 抽 · 下次6★概率：{gacha.six_star_rate(group["pity_6"]):.0%}')
     return '\n'.join(lines)
 
 
-def build_help_text() -> str:
-    """帮助文本，包含当前卡池与 UP 信息。"""
-    pool = gacha.BUILTIN_POOL
+def build_help_text(pool: gacha.Pool) -> str:
+    """帮助文本，包含指令说明与当前选中卡池信息。"""
     lines = [
         '【方舟助手 · 帮助】',
-        '/方舟 单抽 [图片|文字] — 单抽 1 次',
-        '/方舟 十连 [图片|文字] — 十连 10 次',
+        '/方舟 单抽 [图片|文字] — 在当前卡池单抽 1 次',
+        '/方舟 十连 [图片|文字] — 在当前卡池十连 10 次',
+        '/方舟 卡池 — 查看可用卡池列表',
+        '/方舟 卡池 <编号|名称> — 切换当前抽卡卡池',
+        '/方舟 卡池更新 — 从 PRTS 在线更新卡池数据',
+        '/方舟 记录 [条数] — 查看最近抽卡记录',
+        '/方舟 统计 — 查看寻访统计',
+        '/方舟 box — 查看已获得的干员',
         '/方舟 状态 — 查看当前卡池与保底进度',
         '/方舟 帮助 — 显示本帮助',
-        f'当前卡池：{pool.name}',
+        f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
     ]
-    lines.extend(gacha.format_up_summary(pool))
+    up_lines = gacha.format_up_summary(pool)
+    lines.extend(up_lines if up_lines else ['当前卡池无 UP 干员'])
     return '\n'.join(lines)
 
 
 def build_status_text(state: dict, global_config: dict) -> str:
     """状态文本：当前卡池、默认输出模式与保底进度。"""
+    pool = get_state_pool(state)
+    group = gacha.get_pity_group(state, pool)
     mode_text = '图片模式' if global_config.get('default_output_mode') == config.output_mode_image else '文字模式'
-    guard_remaining = state.get('guarantee_5_remaining', 0)
+    guard_remaining = group.get('guarantee_5_remaining', 0)
     guard_text = f'剩余 {guard_remaining} 抽内必得 5★+' if guard_remaining > 0 else '已用完'
+    pity_6 = group['pity_6']
     return '\n'.join([
         '【方舟助手 · 状态】',
-        f'当前卡池：{gacha.BUILTIN_POOL.name}',
+        f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
         f'默认输出：{mode_text}',
-        f'连续未出6★：{state["pity_6"]} 抽 · 下次6★概率：{gacha.six_star_rate(state["pity_6"]):.0%}',
+        f'连续未出6★：{pity_6} 抽 · 下次6★概率：{gacha.six_star_rate(pity_6):.0%}',
         f'新寻访特惠：{guard_text}',
         f'累计寻访：{state["total_draws"]} 抽',
     ])
 
 
-def handle_help(plugin_event) -> None:
+def handle_help(plugin_event, Proc) -> None:
     """回复帮助文本。"""
-    utils.reply_message(plugin_event, build_help_text())
+    with storage.state_lock:
+        state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
+    utils.reply_message(plugin_event, build_help_text(get_state_pool(state)))
 
 
 def handle_status(plugin_event, Proc) -> None:
     """回复当前卡池与保底状态。"""
     global_config = storage.load_global_config()
     with storage.state_lock:
-        state, load_error = storage.load_user_state(Proc, plugin_event, gacha.BUILTIN_POOL)
+        state, load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
     text = build_status_text(state, global_config)
     if load_error:
         text += f'\n（提示：{load_error}）'
@@ -122,7 +166,6 @@ def handle_status(plugin_event, Proc) -> None:
 
 def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
     """执行一次单抽或十连并回复结果。"""
-    pool = gacha.BUILTIN_POOL
     draw_name = '十连' if count > 1 else '单抽'
     global_config = storage.load_global_config()
     output_mode = resolve_output_mode(argument, global_config)
@@ -134,15 +177,26 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
         return
 
     with storage.state_lock:
-        state, load_error = storage.load_user_state(Proc, plugin_event, pool)
+        state, load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
+        pool = get_state_pool(state)
+        if state.get('selected_pool_id') != pool.pool_id:
+            state['selected_pool_id'] = pool.pool_id
         results = gacha.draw(pool, state, count)
         saved = storage.save_user_state(Proc, plugin_event, state)
+
+    group = gacha.get_pity_group(state, pool)
+    history_key = utils.get_user_key(plugin_event)
+    recorded = True
+    if history_key:
+        recorded = history.record_draws(history_key, pool, results)
 
     notice_lines = []
     if load_error:
         notice_lines.append(f'（提示：{load_error}）')
     if not saved:
         notice_lines.append('（提示：保底状态保存失败，本次抽卡进度可能未记录）')
+    if history_key and not recorded:
+        notice_lines.append('（提示：抽卡记录写入失败，本次结果未计入统计）')
 
     if output_mode == config.output_mode_text:
         text = build_text_result(pool, results, state)
@@ -161,7 +215,7 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
         )
         image_b64 = base64.b64encode(image_bytes).decode('ascii')
         summary = (
-            f'{pool.name} · 连续未出6★：{state["pity_6"]} 抽（下次6★概率 {gacha.six_star_rate(state["pity_6"]):.0%}）'
+            f'{pool.name} · 连续未出6★：{group["pity_6"]} 抽（下次6★概率 {gacha.six_star_rate(group["pity_6"]):.0%}）'
         )
         reply_text = f'[OP:image,file=base64://{image_b64}]\n{summary}'
         if notice_lines:
@@ -173,6 +227,190 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
         text = build_text_result(pool, results, state)
         lines = [text, '（图片生成失败，已回退文字模式）'] + notice_lines
         utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def _pool_up_lines(pool: gacha.Pool) -> list[str]:
+    up_lines = gacha.format_up_summary(pool)
+    return up_lines if up_lines else ['常驻干员池（无 UP）']
+
+
+def handle_pool_list(plugin_event, Proc) -> None:
+    """回复可用卡池列表（标注当前选中的卡池）。"""
+    with storage.state_lock:
+        state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
+    current = get_state_pool(state)
+    pools = gacha.list_pools()
+    lines = [f'【卡池列表】当前：{current.name}']
+    for index, pool in enumerate(pools, start=1):
+        marker = ' ← 当前' if pool.pool_id == current.pool_id else ''
+        lines.append(f'{index}. {pool.name}（{gacha.rule_type_label(pool.rule_type)}）{marker}')
+        for up_line in _pool_up_lines(pool):
+            lines.append(f'   {up_line}')
+    lines.append('发送 /方舟 卡池 <编号|名称> 切换卡池')
+    utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def handle_pool_switch(plugin_event, Proc, argument: str) -> None:
+    """切换用户当前抽卡卡池（按列表编号、pool_id 或名称匹配）。"""
+    arg = utils.safe_str(argument).strip()
+    if not arg:
+        utils.reply_message(plugin_event, '用法：/方舟 卡池 <编号|名称>\n发送 /方舟 卡池 查看可用卡池列表')
+        return
+    if arg in ('更新', 'update'):
+        handle_pool_update(plugin_event, Proc)
+        return
+
+    pools = gacha.list_pools()
+    target = None
+    if arg.isdigit():
+        index = int(arg) - 1
+        if 0 <= index < len(pools):
+            target = pools[index]
+    else:
+        folded = arg.casefold()
+        exact = [pool for pool in pools if pool.pool_id.casefold() == folded or pool.name.casefold() == folded]
+        if exact:
+            target = exact[0]
+        else:
+            matches = [pool for pool in pools if folded in pool.pool_id.casefold() or folded in pool.name.casefold()]
+            if len(matches) == 1:
+                target = matches[0]
+            elif len(matches) > 1:
+                names = '、'.join(f'{index + 1}.{pool.name}' for index, pool in enumerate(pools) if pool in matches)
+                utils.reply_message(plugin_event, f'匹配到多个卡池：{names}\n请使用编号或完整名称切换')
+                return
+
+    if target is None:
+        utils.reply_message(
+            plugin_event,
+            f'没有找到卡池：{arg}\n发送 /方舟 卡池 查看可用卡池列表',
+        )
+        return
+
+    with storage.state_lock:
+        state, load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
+        state['selected_pool_id'] = target.pool_id
+        saved = storage.save_user_state(Proc, plugin_event, state)
+
+    lines = [f'已切换到卡池：{target.name}（{gacha.rule_type_label(target.rule_type)}）']
+    lines.extend(_pool_up_lines(target))
+    if load_error:
+        lines.append(f'（提示：{load_error}）')
+    if not saved:
+        lines.append('（提示：卡池选择保存失败，本次切换仅本次运行有效）')
+    utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def handle_pool_update(plugin_event, Proc) -> None:
+    """在线更新卡池数据：抓取公开数据源 → 替换内存卡池 → 写入用户数据目录。"""
+    try:
+        pool_dicts = pools_update.fetch_active_pools()
+        pools = gacha.replace_pools(pool_dicts)
+    except Exception as exception_object:
+        utils.error_log(Proc, f'卡池更新失败：{exception_object!r}')
+        utils.reply_message(plugin_event, f'卡池更新失败：{exception_object}\n已保留原有卡池数据')
+        return
+
+    payload = {
+        'version': 1,
+        'generated_at': int(time.time()),
+        'pools': pool_dicts,
+    }
+    saved = utils.save_json_file(storage.get_user_pools_path(), payload, kind='卡池数据')
+    lines = [f'卡池更新完成，当前开放 {len(pools)} 个卡池：']
+    for index, pool in enumerate(pools, start=1):
+        lines.append(f'{index}. {pool.name}（{gacha.rule_type_label(pool.rule_type)}）')
+    lines.append('发送 /方舟 卡池 查看详情')
+    if not saved:
+        lines.append('（提示：卡池数据写入文件失败，本次更新仅在当前运行期间有效）')
+    utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def handle_history(plugin_event, Proc, argument: str) -> None:
+    """查看最近抽卡记录。"""
+    raw = utils.safe_str(argument).strip()
+    limit = 10
+    if raw:
+        if not raw.isdigit():
+            utils.reply_message(plugin_event, '用法：/方舟 记录 [条数]（条数 1~30）')
+            return
+        limit = max(1, min(int(raw), 30))
+    user_key = utils.get_user_key(plugin_event)
+    if not user_key:
+        utils.reply_message(plugin_event, '无法获取用户 ID，暂时无法查询抽卡记录')
+        return
+    records = history.get_recent(user_key, limit)
+    if records is None:
+        utils.reply_message(plugin_event, '读取抽卡记录失败，请查看日志')
+        return
+    if not records:
+        utils.reply_message(plugin_event, '还没有抽卡记录，先来一发抽卡吧')
+        return
+    with storage.state_lock:
+        state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
+    total_draws = state.get('total_draws', 0)
+    lines = [f'【最近抽卡记录】累计 {total_draws} 抽，显示最近 {len(records)} 条']
+    for index, record in enumerate(records, start=1):
+        time_text = time.strftime('%m-%d %H:%M', time.localtime(record['ts']))
+        up_tag = ' [UP]' if record['is_up'] else ''
+        lines.append(f'{index}. {time_text} · {record["rarity"]}★ {record["name"]}{up_tag} · {record["pool_name"]}')
+    utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def handle_stats(plugin_event, Proc) -> None:
+    """查看抽卡统计（各稀有度数量/占比、UP 数、平均 6★ 间隔与当前保底）。"""
+    user_key = utils.get_user_key(plugin_event)
+    if not user_key:
+        utils.reply_message(plugin_event, '无法获取用户 ID，暂时无法查询抽卡统计')
+        return
+    stats = history.get_stats(user_key)
+    if stats is None:
+        utils.reply_message(plugin_event, '读取抽卡统计失败，请查看日志')
+        return
+    if stats['total'] <= 0:
+        utils.reply_message(plugin_event, '还没有抽卡记录，先来一发抽卡吧')
+        return
+
+    with storage.state_lock:
+        state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
+    pool = get_state_pool(state)
+    group = gacha.get_pity_group(state, pool)
+    total = stats['total']
+    by_rarity = stats['by_rarity']
+    lines = ['【寻访统计】', f'累计抽卡：{total} 抽']
+    for rarity in (6, 5, 4, 3):
+        count = by_rarity.get(rarity, 0)
+        percent = count / total * 100 if total else 0.0
+        lines.append(f'{rarity}★：{count}（{percent:.1f}%）')
+    six_count = by_rarity.get(6, 0)
+    if six_count > 0:
+        lines.append(f'平均 6★ 间隔：{total / six_count:.1f} 抽')
+    lines.append(f'UP 干员：{stats["up_count"]} 名')
+    lines.append(f'当前卡池保底：连续未出6★ {group["pity_6"]} 抽（下次 {gacha.six_star_rate(group["pity_6"]):.0%}）')
+    utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def handle_box(plugin_event, Proc) -> None:
+    """查看已获得的干员（按稀有度汇总，去重并标注获得次数）。"""
+    user_key = utils.get_user_key(plugin_event)
+    if not user_key:
+        utils.reply_message(plugin_event, '无法获取用户 ID，暂时无法查询干员 Box')
+        return
+    box = history.get_box(user_key)
+    if box is None:
+        utils.reply_message(plugin_event, '读取干员 Box 失败，请查看日志')
+        return
+    if not box:
+        utils.reply_message(plugin_event, '还没有获得任何干员，先来一发抽卡吧')
+        return
+    lines = [f'【干员 Box】已获得 {len(box)} 名']
+    for rarity in (6, 5, 4, 3):
+        items = [row for row in box if row['rarity'] == rarity]
+        if not items:
+            continue
+        detail = '、'.join(f'{row["name"]}×{row["count"]}' if row['count'] > 1 else row['name'] for row in items)
+        lines.append(f'{rarity}★（{len(items)}）：{detail}')
+    utils.reply_message(plugin_event, '\n'.join(lines))
 
 
 def dispatch_message(plugin_event, Proc) -> None:
@@ -196,8 +434,26 @@ def dispatch_message(plugin_event, Proc) -> None:
     if subcommand == '十连':
         handle_draw(plugin_event, Proc, config.ten_draw_count, argument)
         return
+    if subcommand in ('卡池更新', '更新卡池'):
+        handle_pool_update(plugin_event, Proc)
+        return
+    if subcommand == '卡池':
+        if argument.strip():
+            handle_pool_switch(plugin_event, Proc, argument)
+        else:
+            handle_pool_list(plugin_event, Proc)
+        return
+    if subcommand in ('记录', '历史'):
+        handle_history(plugin_event, Proc, argument)
+        return
+    if subcommand in ('统计', 'stats'):
+        handle_stats(plugin_event, Proc)
+        return
+    if subcommand.casefold() in ('box', '干员'):
+        handle_box(plugin_event, Proc)
+        return
     if subcommand in ('帮助', 'help'):
-        handle_help(plugin_event)
+        handle_help(plugin_event, Proc)
         return
     if subcommand in ('状态', 'status'):
         handle_status(plugin_event, Proc)

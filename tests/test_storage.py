@@ -18,6 +18,7 @@ def test_ensure_global_config_creates_default_file():
     with open(config_path, encoding='utf-8') as file_object:
         assert json.load(file_object) == config.default_global_config
     assert os.path.isdir(storage.get_avatar_dir())
+    assert os.path.isdir(storage.get_art_dir())
 
 
 def test_load_global_config_falls_back_to_default():
@@ -78,14 +79,17 @@ def test_load_user_state_reports_database_error():
 def test_save_and_load_user_state_round_trip():
     event = FakeEvent()
     proc = FakeProc()
-    state = gacha.initial_state(gacha.BUILTIN_POOL)
-    state['pity_6'] = 17
+    pool = gacha.BUILTIN_POOL
+    state = gacha.initial_state(pool)
+    group = gacha.get_pity_group(state, pool)
+    group['pity_6'] = 17
     assert storage.save_user_state(proc, event, state) is True
 
-    loaded, error_text = storage.load_user_state(proc, event, gacha.BUILTIN_POOL)
+    loaded, error_text = storage.load_user_state(proc, event, pool)
     assert error_text is None
-    assert loaded['pity_6'] == 17
-    assert loaded['pool_id'] == gacha.BUILTIN_POOL.pool_id
+    assert loaded['selected_pool_id'] == pool.pool_id
+    loaded_group = gacha.get_pity_group(loaded, pool)
+    assert loaded_group['pity_6'] == 17
 
 
 def test_save_user_state_handles_errors():
@@ -109,9 +113,11 @@ def test_user_state_is_isolated_by_user():
     event_a = FakeEvent(user_id=20001)
     event_b = FakeEvent(user_id=20002)
     state_a = gacha.initial_state(pool)
-    state_a['pity_6'] = 5
+    group_a = gacha.get_pity_group(state_a, pool)
+    group_a['pity_6'] = 5
     storage.save_user_state(proc, event_a, state_a)
+
     loaded_b, _ = storage.load_user_state(proc, event_b, pool)
-    assert loaded_b['pity_6'] == 0
+    assert gacha.get_pity_group(loaded_b, pool)['pity_6'] == 0
     loaded_a, _ = storage.load_user_state(proc, event_a, pool)
-    assert loaded_a['pity_6'] == 5
+    assert gacha.get_pity_group(loaded_a, pool)['pity_6'] == 5

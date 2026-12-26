@@ -1208,6 +1208,43 @@ def _compose_ten(canvas: Image.Image, results: list, avatar_dir: str, avatar_ena
         _draw_profession_icon(canvas, operator, card_x, card_y, CARD_WIDTH, CARD_HEIGHT, 1.0)
 
 
+def operator_from_profile(profile: dict) -> Operator:
+    """把 operators.json 的干员档案字典转换为渲染用的 Operator。"""
+    char_id = str(profile.get('char_id') or '').strip()
+    if not char_id:
+        raise ValueError('干员档案缺少 char_id')
+    try:
+        rarity = int(profile.get('rarity') or 0)
+    except (TypeError, ValueError):
+        rarity = 0
+    return Operator(
+        char_id=char_id,
+        name=str(profile.get('name') or char_id),
+        rarity=rarity,
+        profession=str(profile.get('profession') or ''),
+        en_name=str(profile.get('en_name') or ''),
+        camp=str(profile.get('camp') or ''),
+        camp_logo=str(profile.get('camp_logo') or ''),
+    )
+
+
+def render_single_profile(
+    profile: dict,
+    avatar_enable: bool = True,
+    avatar_dir: str | None = None,
+    art_dir: str | None = None,
+) -> bytes:
+    """按单抽「获得干员」结算画面渲染指定干员档案（用于猜干员答对展示）。"""
+    return render_result(
+        None,
+        [operator_from_profile(profile)],
+        None,
+        avatar_enable=avatar_enable,
+        avatar_dir=avatar_dir,
+        art_dir=art_dir,
+    )
+
+
 def render_result(
     pool,
     results: list,

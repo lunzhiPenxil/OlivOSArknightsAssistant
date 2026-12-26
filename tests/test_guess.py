@@ -19,22 +19,65 @@ def test_choose_and_start_game():
     assert state['char_id'] == amiya['char_id']
     assert state['guesses'] == 0
     assert state['hints'] == 0
+    assert state['guessed_ids'] == []
     assert isinstance(state['started_ts'], int)
     assert state['started_ts'] > 0
 
 
 def test_normalize_state():
-    valid = {'char_id': 'char_002_amiya', 'guesses': 2, 'hints': 1, 'started_ts': 1700000000}
+    valid = {
+        'char_id': 'char_002_amiya',
+        'guesses': 2,
+        'hints': 1,
+        'guessed_ids': ['char_172_svrash'],
+        'started_ts': 1700000000,
+    }
     assert guess.normalize_state(valid) == valid
 
     clamped = guess.normalize_state({'char_id': 'char_002_amiya', 'guesses': -3, 'hints': 9, 'started_ts': 'bad'})
-    assert clamped == {'char_id': 'char_002_amiya', 'guesses': 0, 'hints': 3, 'started_ts': 0}
+    assert clamped == {
+        'char_id': 'char_002_amiya',
+        'guesses': 0,
+        'hints': 3,
+        'guessed_ids': [],
+        'started_ts': 0,
+    }
 
     fallback = guess.normalize_state({'char_id': 'char_002_amiya', 'guesses': 'x', 'hints': None, 'started_ts': None})
-    assert fallback == {'char_id': 'char_002_amiya', 'guesses': 0, 'hints': 0, 'started_ts': 0}
+    assert fallback == {
+        'char_id': 'char_002_amiya',
+        'guesses': 0,
+        'hints': 0,
+        'guessed_ids': [],
+        'started_ts': 0,
+    }
 
     bad_hints = guess.normalize_state({'char_id': 'char_002_amiya', 'guesses': 1, 'hints': 'x', 'started_ts': 0})
-    assert bad_hints == {'char_id': 'char_002_amiya', 'guesses': 1, 'hints': 0, 'started_ts': 0}
+    assert bad_hints == {
+        'char_id': 'char_002_amiya',
+        'guesses': 1,
+        'hints': 0,
+        'guessed_ids': [],
+        'started_ts': 0,
+    }
+
+    history = [f'char_{index}' for index in range(15)] + ['char_1', '']
+    normalized_history = guess.normalize_state({
+        'char_id': 'char_002_amiya',
+        'guesses': 0,
+        'hints': 0,
+        'guessed_ids': history,
+        'started_ts': 0,
+    })
+    assert len(normalized_history['guessed_ids']) == guess.GUESS_HISTORY_LIMIT
+    assert normalized_history['guessed_ids'][-1] == 'char_14'
+    assert (
+        guess.normalize_state({
+            'char_id': 'char_002_amiya',
+            'guessed_ids': 'not-a-list',
+        })['guessed_ids']
+        == []
+    )
 
     assert guess.normalize_state(None) is None
     assert guess.normalize_state([]) is None

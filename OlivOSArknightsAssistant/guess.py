@@ -6,6 +6,7 @@ import time
 from . import operators
 
 HINT_LIMIT = 3
+GUESS_HISTORY_LIMIT = 10
 
 
 def choose_operator(rng=None) -> dict:
@@ -21,6 +22,7 @@ def start_game(rng=None) -> dict:
         'char_id': operator['char_id'],
         'guesses': 0,
         'hints': 0,
+        'guessed_ids': [],
         'started_ts': int(time.time()),
     }
 
@@ -46,10 +48,19 @@ def normalize_state(raw) -> dict | None:
         started_ts = int(raw.get('started_ts') or 0)
     except (TypeError, ValueError):
         started_ts = 0
+    guessed_ids: list[str] = []
+    raw_guessed_ids = raw.get('guessed_ids')
+    if isinstance(raw_guessed_ids, (list, tuple)):
+        for item in raw_guessed_ids:
+            text = str(item or '').strip()
+            if text and text not in guessed_ids:
+                guessed_ids.append(text)
+    guessed_ids = guessed_ids[-GUESS_HISTORY_LIMIT:]
     return {
         'char_id': char_id,
         'guesses': guesses,
         'hints': hints,
+        'guessed_ids': guessed_ids,
         'started_ts': started_ts,
     }
 

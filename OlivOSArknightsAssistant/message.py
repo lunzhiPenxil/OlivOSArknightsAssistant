@@ -28,7 +28,6 @@
 default_output_mode 字段，命令参数可以临时覆盖。
 """
 
-import base64
 import os
 import threading
 import time
@@ -39,10 +38,12 @@ from . import (
     config,
     gacha,
     guess,
+    guess_table,
     history,
     image,
     operators,
     operators_update,
+    platform_adapter,
     pools_update,
     reminders,
     storage,
@@ -51,6 +52,34 @@ from . import (
 
 _pool_update_lock = threading.Lock()
 _operator_update_lock = threading.Lock()
+
+
+def _quick_buttons(plugin_event, buttons=None):
+    """KOOK / QQ 官方机器人返回快捷按钮；其他平台返回 None（保持纯文本/图片）。"""
+    if platform_adapter.is_interactive_platform(plugin_event):
+        return buttons if buttons is not None else platform_adapter.QUICK_GENERAL_BUTTONS
+    return None
+
+
+def _guess_table_image(operator: dict, normalized: dict, Proc):
+    """按历史猜测生成对比表格 PNG；无猜测记录或生成失败返回 None。"""
+    guessed_ids = normalized.get('guessed_ids') or []
+    guessed_operators = []
+    seen = set()
+    for char_id in guessed_ids:
+        if char_id in seen:
+            continue
+        item = operators.get_operator(char_id)
+        if item is not None:
+            guessed_operators.append(item)
+            seen.add(char_id)
+    if not guessed_operators:
+        return None
+    try:
+        return guess_table.render_guess_table(operator, guessed_operators)
+    except Exception as exception_object:
+        utils.error_log(Proc, f'猜干员对比表生成失败：{exception_object!r}')
+        return None
 
 
 def handle_init(plugin_event, Proc) -> None:
@@ -266,7 +295,11 @@ def handle_help(plugin_event, Proc) -> None:
     global_config = storage.load_global_config()
     with storage.state_lock:
         state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
-    utils.reply_message(plugin_event, build_help_text(get_state_pool(state), global_config))
+    utils.reply_message(
+        plugin_event,
+        build_help_text(get_state_pool(state), global_config),
+        buttons=_quick_buttons(plugin_event),
+    )
 
 
 def handle_status(plugin_event, Proc) -> None:
@@ -277,7 +310,7 @@ def handle_status(plugin_event, Proc) -> None:
     text = build_status_text(state, global_config)
     if load_error:
         text += f'\n（提示：{load_error}）'
-    utils.reply_message(plugin_event, text)
+    utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
 
 
 def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
@@ -314,9 +347,10 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
     if history_key and not recorded:
         notice_lines.append('（提示：抽卡记录写入失败，本次结果未计入统计）')
 
+    buttons = _quick_buttons(plugin_event, platform_adapter.QUICK_DRAW_BUTTONS)
     if output_mode == config.output_mode_text:
         text = build_text_result(pool, results, state)
-        utils.reply_message(plugin_event, '\n'.join([text] + notice_lines))
+        utils.reply_message(plugin_event, '\n'.join([text] + notice_lines), buttons=buttons)
         return
 
     try:
@@ -329,15 +363,14 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
             avatar_dir=storage.get_avatar_dir(),
             art_dir=storage.get_art_dir(),
         )
-        image_b64 = base64.b64encode(image_bytes).decode('ascii')
         summary = (
             f'{pool.name} · 连续未出6★：{group["pity_6"]} 抽（下次6★概率 {gacha.six_star_rate(group["pity_6"]):.0%}）'
         )
-        reply_text = f'[OP:image,file=base64://{image_b64}]\n{summary}'
+        reply_text = summary
         if notice_lines:
             reply_text += '\n' + '\n'.join(notice_lines)
         # 图片 base64 很长，关闭回复日志记录，避免整段图片数据写入日志拖慢回复
-        utils.reply_message(plugin_event, reply_text, flag_log=False)
+        utils.reply_message(plugin_event, reply_text, flag_log=False, image_bytes=image_bytes, buttons=buttons)
     except Exception as exception_object:
         utils.error_log(Proc, f'抽卡结果图片生成失败：{exception_object!r}')
         text = build_text_result(pool, results, state)
@@ -380,7 +413,7 @@ def handle_pool_list(plugin_event, Proc) -> None:
         for up_line in _pool_up_lines(pool):
             lines.append(f'   {up_line}')
     lines.append('发送 /方舟 卡池 <编号|名称> 切换卡池')
-    utils.reply_message(plugin_event, '\n'.join(lines))
+    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
 
 
 def handle_pool_switch(plugin_event, Proc, argument: str) -> None:
@@ -431,7 +464,7 @@ def handle_pool_switch(plugin_event, Proc, argument: str) -> None:
         lines.append(f'（提示：{load_error}）')
     if not saved:
         lines.append('（提示：卡池选择保存失败，本次切换仅本次运行有效）')
-    utils.reply_message(plugin_event, '\n'.join(lines))
+    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
 
 
 def refresh_pools(Proc) -> tuple[list, bool]:
@@ -581,7 +614,7 @@ def handle_history(plugin_event, Proc, argument: str) -> None:
         time_text = time.strftime('%m-%d %H:%M', time.localtime(record['ts']))
         up_tag = ' [UP]' if record['is_up'] else ''
         lines.append(f'{index}. {time_text} · {record["rarity"]}★ {record["name"]}{up_tag} · {record["pool_name"]}')
-    utils.reply_message(plugin_event, '\n'.join(lines))
+    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
 
 
 def handle_stats(plugin_event, Proc) -> None:
@@ -614,7 +647,7 @@ def handle_stats(plugin_event, Proc) -> None:
         lines.append(f'平均 6★ 间隔：{total / six_count:.1f} 抽')
     lines.append(f'UP 干员：{stats["up_count"]} 名')
     lines.append(f'当前卡池保底：连续未出6★ {group["pity_6"]} 抽（下次 {gacha.six_star_rate(group["pity_6"]):.0%}）')
-    utils.reply_message(plugin_event, '\n'.join(lines))
+    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
 
 
 def handle_box(plugin_event, Proc) -> None:
@@ -637,7 +670,7 @@ def handle_box(plugin_event, Proc) -> None:
             continue
         detail = '、'.join(f'{row["name"]}×{row["count"]}' if row['count'] > 1 else row['name'] for row in items)
         lines.append(f'{rarity}★（{len(items)}）：{detail}')
-    utils.reply_message(plugin_event, '\n'.join(lines))
+    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
 
 
 def _resolve_operator(plugin_event, argument: str, usage_text: str) -> dict | None:
@@ -671,14 +704,22 @@ def handle_operator(plugin_event, Proc, argument: str) -> None:
     """按名称查询干员档案：基础信息、特性、满级属性、天赋与技能。"""
     operator = _resolve_operator(plugin_event, argument, '用法：/方舟 干员 <名称>\n例如：/方舟 干员 阿米娅')
     if operator is not None:
-        utils.reply_message(plugin_event, operators.format_operator(operator))
+        utils.reply_message(
+            plugin_event,
+            operators.format_operator(operator),
+            buttons=_quick_buttons(plugin_event),
+        )
 
 
 def handle_materials(plugin_event, Proc, argument: str) -> None:
     """按名称查询干员培养材料：精英化、技能升级与专精消耗。"""
     operator = _resolve_operator(plugin_event, argument, '用法：/方舟 材料 <名称>\n例如：/方舟 材料 阿米娅')
     if operator is not None:
-        utils.reply_message(plugin_event, operators.format_materials(operator))
+        utils.reply_message(
+            plugin_event,
+            operators.format_materials(operator),
+            buttons=_quick_buttons(plugin_event),
+        )
 
 
 def handle_recruit(plugin_event, Proc, argument: str) -> None:
@@ -714,7 +755,11 @@ def handle_recruit(plugin_event, Proc, argument: str) -> None:
     except operators.OperatorDataUnavailable:
         utils.reply_message(plugin_event, '干员数据尚未载入，正在自动同步；也可在 WebUI 缓存页手动刷新干员数据')
         return
-    utils.reply_message(plugin_event, operators.format_recruit_result(result))
+    utils.reply_message(
+        plugin_event,
+        operators.format_recruit_result(result),
+        buttons=_quick_buttons(plugin_event),
+    )
 
 
 def _parse_int(text: str) -> int | None:
@@ -997,6 +1042,7 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
             plugin_event,
             '已开始猜干员！' + guess.format_initial_hint(operator) + '\n'
             '发送 /方舟 猜干员 <干员名> 作答，/方舟 猜干员 提示 获取提示，/方舟 猜干员 放弃 查看答案。',
+            buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS),
         )
         return
 
@@ -1009,13 +1055,21 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
             utils.reply_message(
                 plugin_event,
                 f'提示已经全部用完了（{guess.HINT_LIMIT} 条），发送答案或输入 放弃 查看答案',
+                buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS),
             )
             return
         hint = guess.hint_list(operator)[normalized['hints']]
         normalized['hints'] += 1
         if not storage.save_guess_state(Proc, plugin_event, normalized):
             utils.error_log(Proc, '保存猜干员进度失败')
-        utils.reply_message(plugin_event, f'提示 {normalized["hints"]}/{guess.HINT_LIMIT}：{hint}')
+        buttons = _quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS)
+        table_bytes = _guess_table_image(operator, normalized, Proc) if buttons is not None else None
+        utils.reply_message(
+            plugin_event,
+            f'提示 {normalized["hints"]}/{guess.HINT_LIMIT}：{hint}',
+            buttons=buttons,
+            image_bytes=table_bytes,
+        )
         return
 
     if keyword in ('放弃', '结束', '答案', 'giveup'):
@@ -1026,6 +1080,7 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
         utils.reply_message(
             plugin_event,
             f'已放弃本次猜干员，答案是 {_format_operator_brief(operator)}。想要再玩请发送 /方舟 猜干员',
+            buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_END_BUTTONS),
         )
         return
 
@@ -1034,22 +1089,43 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
         return
     if guess.check_guess(operator, raw):
         storage.clear_guess_state(Proc, plugin_event)
+        image_bytes = None
+        try:
+            global_config = storage.load_global_config()
+            image_bytes = image.render_single_profile(
+                operator,
+                avatar_enable=bool(global_config.get('avatar_enable', True)),
+                avatar_dir=storage.get_avatar_dir(),
+                art_dir=storage.get_art_dir(),
+            )
+        except Exception as exception_object:
+            utils.error_log(Proc, f'猜干员结算图片生成失败：{exception_object!r}')
         utils.reply_message(
             plugin_event,
             f'猜对了！答案就是 {_format_operator_brief(operator)}，共猜了 {normalized["guesses"] + 1} 次。',
+            buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_END_BUTTONS),
+            image_bytes=image_bytes,
         )
         return
     normalized['guesses'] += 1
-    if not storage.save_guess_state(Proc, plugin_event, normalized):
-        utils.error_log(Proc, '保存猜干员进度失败')
     guessed = guess.identify_operator(raw)
     if guessed is not None:
+        guessed_ids = list(normalized.get('guessed_ids') or [])
+        if guessed['char_id'] not in guessed_ids:
+            guessed_ids.append(guessed['char_id'])
+        normalized['guessed_ids'] = guessed_ids[-guess.GUESS_HISTORY_LIMIT :]
         feedback = guess.compare_guess(operator, guessed)
     else:
         feedback = f'没有猜中：{raw}'
+    if not storage.save_guess_state(Proc, plugin_event, normalized):
+        utils.error_log(Proc, '保存猜干员进度失败')
+    buttons = _quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS)
+    table_bytes = _guess_table_image(operator, normalized, Proc) if buttons is not None else None
     utils.reply_message(
         plugin_event,
         f'{feedback}\n已猜 {normalized["guesses"]} 次，继续加油！发送 提示 可获取提示。',
+        buttons=buttons,
+        image_bytes=table_bytes,
     )
 
 

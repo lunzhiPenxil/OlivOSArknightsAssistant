@@ -123,6 +123,46 @@ def test_at_self_and_reply_prefix_are_stripped():
     assert '方舟助手' in event.replies[0]
 
 
+def test_qq_at_bot_flag_and_name_match_are_recognized():
+    event = FakeEvent(message='[OP:at,id=3CF645D2184832C2285266BE8970AA1,name=超大青果酱] /方舟 帮助')
+    event.platform = {'platform': 'qq', 'sdk': 'qqGuildv2_link', 'model': 'default'}
+    event.bot_info.hash = 'qq-at-flag-bot-hash'
+    event.data.extend = {'qq_at_bot': True, 'flag_from_qq': True}
+    plugin_main.Event.group_message(event, FakeProc())
+    assert event.replies and '方舟助手' in event.replies[-1]
+
+    name_event = FakeEvent(message='[OP:at,id=3CF645D2184832C2285266BE8970AA1,name=超大青果酱] /方舟 帮助')
+    name_event.platform = {'platform': 'qq', 'sdk': 'qqGuildv2_link', 'model': 'default'}
+    name_event.bot_info.hash = 'qq-name-bot-hash'
+    name_event.data.extend = {'flag_from_qq': True}
+    name_event.get_login_info = lambda: {'active': True, 'data': {'name': '超大青果酱', 'id': '6097069013434874784'}}
+    plugin_main.Event.group_message(name_event, FakeProc())
+    assert name_event.replies and '方舟助手' in name_event.replies[-1]
+
+    other_event = FakeEvent(message='[OP:at,id=abc,name=其他人] /方舟 帮助')
+    other_event.platform = {'platform': 'qq', 'sdk': 'qqGuildv2_link', 'model': 'default'}
+    other_event.bot_info.hash = 'qq-name-bot-hash'
+    other_event.data.extend = {'flag_from_qq': True, 'qq_at_bot': False}
+    plugin_main.Event.group_message(other_event, FakeProc())
+    assert other_event.replies == []
+
+    broken_login_event = FakeEvent(message='[OP:at,id=abc,name=超大青果酱] /方舟 帮助')
+    broken_login_event.platform = {'platform': 'qq', 'sdk': 'qqGuildv2_link', 'model': 'default'}
+    broken_login_event.bot_info.hash = 'qq-broken-login-bot-hash'
+    broken_login_event.data.extend = {}
+
+    def raising_login_info():
+        raise RuntimeError('login info down')
+
+    broken_login_event.get_login_info = raising_login_info
+    plugin_main.Event.group_message(broken_login_event, FakeProc())
+    assert broken_login_event.replies == []
+
+    event = FakeEvent()
+    event.data.extend = {'sub_self_id': 'sub-self-9'}
+    assert 'sub-self-9' in utils.get_current_bot_target_ids(event)
+
+
 def test_help_and_status():
     proc = FakeProc()
     event = FakeEvent(message='/方舟 帮助')
@@ -1015,6 +1055,7 @@ def test_signin_reminder_time_parsing_and_next_day(monkeypatch):
 
 def test_guess_operator_game_flow(monkeypatch):
     _use_amiya_as_answer(monkeypatch)
+    monkeypatch.setattr(image, 'render_single_profile', lambda *args, **kwargs: b'fake-single-image')
     proc = FakeProc()
 
     event = FakeEvent(message='/方舟 猜干员')
@@ -1061,6 +1102,7 @@ def test_guess_operator_game_flow(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 Amiya')
     plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
     assert '猜对了！答案就是 【阿米娅】' in event.replies[-1]
     assert '共猜了 3 次。' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)

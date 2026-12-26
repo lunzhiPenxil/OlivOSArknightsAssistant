@@ -2,10 +2,10 @@
     "name": "明日方舟助手",
     "author": "仑质",
     "namespace": "OlivOSArknightsAssistant",
-    "info": "明日方舟助手：寻访模拟、干员与公招查询（支持在线更新）、理智/合成玉计算、提醒与猜干员、WebUI 设置与缓存管理（多卡池/抽卡记录/统计/Box，图片与文字模式）",
+    "info": "明日方舟助手：寻访模拟、干员与公招查询（支持在线更新）、理智/合成玉计算、提醒与猜干员、WebUI 设置与缓存管理、KOOK/QQ 官方机器人交互按钮与图片合成（多卡池/抽卡记录/统计/Box，图片与文字模式）",
     "priority": 30000,
-    "svn": 10,
-    "version": "0.6.1",
+    "svn": 14,
+    "version": "0.7.3",
     "compatible_svn": 190,
     "message_mode": "olivos_string",
     "support": [

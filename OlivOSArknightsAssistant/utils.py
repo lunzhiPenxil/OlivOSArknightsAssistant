@@ -2,6 +2,7 @@
 通用工具模块：事件字段提取、OP 码处理、指令解析、JSON 文件读写与日志。
 """
 
+import base64
 import copy
 import json
 import os
@@ -116,7 +117,7 @@ def get_user_key(plugin_event) -> str:
 
 
 def get_current_bot_target_ids(plugin_event) -> list[str]:
-    """返回所有可用于指名当前 Bot 的账号 ID（self_id、bot_info.id）。"""
+    """返回所有可用于指名当前 Bot 的账号 ID（self_id、bot_info.id、sub_self_id）。"""
     target_id_list = []
     base_info = getattr(plugin_event, 'base_info', None)
     if isinstance(base_info, dict):
@@ -125,12 +126,61 @@ def get_current_bot_target_ids(plugin_event) -> list[str]:
         target_id_list.append(getattr(base_info, 'self_id', None))
     bot_info = getattr(plugin_event, 'bot_info', None)
     target_id_list.append(getattr(bot_info, 'id', None))
+    extend = getattr(getattr(plugin_event, 'data', None), 'extend', None)
+    if isinstance(extend, dict):
+        target_id_list.append(extend.get('sub_self_id'))
     normalized_id_list: list[str] = []
     for target_id in target_id_list:
         normalized_id = safe_str(target_id).strip() if target_id is not None else ''
         if normalized_id and normalized_id not in normalized_id_list:
             normalized_id_list.append(normalized_id)
     return normalized_id_list
+
+
+_bot_name_lock = threading.RLock()
+_bot_name_cache: dict[tuple[str, str, str], frozenset] = {}
+
+
+def _get_current_bot_names(plugin_event) -> set[str]:
+    """获取当前 Bot 的昵称集合（QQ 官方群/C2C 的 @ 段可能只带昵称可匹配）。"""
+    platform = getattr(plugin_event, 'platform', None)
+    sdk = safe_str(platform.get('sdk', '')) if isinstance(platform, dict) else ''
+    if sdk != 'qqGuildv2_link':
+        return set()
+    bot_info = getattr(plugin_event, 'bot_info', None)
+    bot_hash = safe_str(getattr(bot_info, 'hash', '') or '')
+    base_info = getattr(plugin_event, 'base_info', None)
+    if isinstance(base_info, dict):
+        self_id = safe_str(base_info.get('self_id', ''))
+    else:
+        self_id = safe_str(getattr(base_info, 'self_id', ''))
+    cache_key = (sdk, bot_hash, self_id)
+    with _bot_name_lock:
+        cached = _bot_name_cache.get(cache_key)
+        if cached is not None:
+            return set(cached)
+    names: set[str] = set()
+    extends = getattr(bot_info, 'extends', None)
+    if isinstance(extends, dict):
+        for key in ('name', 'nickname', 'username'):
+            value = extends.get(key)
+            if isinstance(value, str) and value.strip():
+                names.add(value.strip())
+    get_login_info = getattr(plugin_event, 'get_login_info', None)
+    if callable(get_login_info):
+        try:
+            result = get_login_info()
+            if isinstance(result, dict):
+                data = result.get('data') if isinstance(result.get('data'), dict) else {}
+                for value in (result.get('name'), data.get('name'), data.get('username')):
+                    if isinstance(value, str) and value.strip():
+                        names.add(value.strip())
+        except Exception:
+            pass
+    if names:
+        with _bot_name_lock:
+            _bot_name_cache[cache_key] = frozenset(names)
+    return names
 
 
 def strip_reply_segment(message_text: str) -> str:
@@ -167,10 +217,26 @@ def parse_at_segments(message_text: str) -> tuple[list[dict[str, str]], str]:
 
 
 def is_at_to_current_bot(at_item_list: list[dict[str, str]], plugin_event) -> bool:
-    """判断 at 列表里是否包含当前 bot 或 all。"""
+    """判断 at 列表里是否包含当前 bot 或 all。
+
+    QQ 官方群/C2C 的 @ 段可能使用群内 openid 或只带机器人昵称，不能只比较 bot id；
+    优先参考适配器标记的 qq_at_bot，并用机器人昵称兜底匹配。
+    """
+    extend = getattr(getattr(plugin_event, 'data', None), 'extend', None)
+    if isinstance(extend, dict) and extend.get('qq_at_bot') is True:
+        return True
     current_bot_id_set = set(get_current_bot_target_ids(plugin_event))
     current_bot_id_set.add('all')
-    return any(safe_str(at_item.get('id', '')).strip() in current_bot_id_set for at_item in at_item_list)
+    for at_item in at_item_list:
+        if safe_str(at_item.get('id', '')).strip() in current_bot_id_set:
+            return True
+    bot_names = _get_current_bot_names(plugin_event)
+    if bot_names:
+        for at_item in at_item_list:
+            name = safe_str(at_item.get('name', '')).strip().lstrip('@')
+            if name and name in bot_names:
+                return True
+    return False
 
 
 def split_first_token(message_text: str) -> tuple[str, str]:
@@ -229,12 +295,40 @@ def parse_arknights_command(
     }
 
 
-def reply_message(plugin_event, message_text: str, flag_log: bool = True) -> Any:
+def reply_message(
+    plugin_event,
+    message_text: str,
+    flag_log: bool = True,
+    image_bytes: bytes | None = None,
+    buttons=None,
+) -> Any:
     """统一回复封装：回复失败只记录日志，不向上抛出。
 
+    KOOK / QQ 官方机器人事件传入 buttons 或 image_bytes 时优先发送交互消息；
+    其他平台或富消息失败时回退为文本/OP 图片回复。
     flag_log=False 时关闭 OlivOS 的回复日志记录（用于 base64 图片等超长消息，
     避免把整段图片数据写入日志拖慢回复）。
     """
+    if image_bytes is not None or buttons is not None:
+        try:
+            from . import platform_adapter
+
+            if platform_adapter.send_interactive(
+                plugin_event,
+                message_text,
+                image_bytes=image_bytes,
+                buttons=buttons,
+            ):
+                return True
+        except Exception as exception_object:
+            error_log(get_runtime_proc(), f'交互消息发送失败，回退普通回复：{exception_object!r}')
+    if image_bytes is not None:
+        try:
+            image_b64 = base64.b64encode(image_bytes).decode('ascii')
+            message_text = f'[OP:image,file=base64://{image_b64}]\n{message_text}'
+            flag_log = False
+        except Exception as exception_object:
+            error_log(get_runtime_proc(), f'图片消息编码失败：{exception_object!r}')
     try:
         if flag_log:
             return plugin_event.reply(message_text)

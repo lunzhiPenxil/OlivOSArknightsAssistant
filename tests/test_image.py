@@ -177,6 +177,53 @@ def test_render_result_without_font_still_renders_placeholder(monkeypatch):
     assert data[:2] == b'\xff\xd8'
 
 
+def test_operator_from_profile_and_render_single_profile(monkeypatch):
+    captured = {}
+
+    def fake_render(pool, results, state=None, **kwargs):
+        captured['pool'] = pool
+        captured['results'] = results
+        captured['state'] = state
+        captured['kwargs'] = kwargs
+        return b'fake-jpeg'
+
+    monkeypatch.setattr(image, 'render_result', fake_render)
+    data = image.render_single_profile(
+        {
+            'char_id': 'char_002_amiya',
+            'name': '阿米娅',
+            'rarity': 5,
+            'profession': '术师',
+            'en_name': 'Amiya',
+            'camp': '罗德岛',
+            'camp_logo': 'logo_rhodes.png',
+        },
+        avatar_enable=False,
+        avatar_dir='avatar-dir',
+        art_dir='art-dir',
+    )
+    assert data == b'fake-jpeg'
+    assert captured['pool'] is None
+    assert captured['state'] is None
+    operator = captured['results'][0]
+    assert isinstance(operator, gacha.Operator)
+    assert operator.char_id == 'char_002_amiya'
+    assert operator.name == '阿米娅'
+    assert operator.rarity == 5
+    assert operator.profession == '术师'
+    assert operator.en_name == 'Amiya'
+    assert operator.camp == '罗德岛'
+    assert operator.camp_logo == 'logo_rhodes.png'
+    assert captured['kwargs'] == {'avatar_enable': False, 'avatar_dir': 'avatar-dir', 'art_dir': 'art-dir'}
+
+    fallback = image.operator_from_profile({'char_id': 'char_x', 'rarity': 'bad'})
+    assert fallback.name == 'char_x'
+    assert fallback.rarity == 0
+    assert fallback.profession == ''
+    with pytest.raises(ValueError):
+        image.operator_from_profile({})
+
+
 def test_render_result_rejects_empty_results():
     pool = gacha.BUILTIN_POOL
     state = gacha.initial_state(pool)

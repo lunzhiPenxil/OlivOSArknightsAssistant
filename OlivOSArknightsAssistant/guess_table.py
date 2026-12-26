@@ -1,0 +1,191 @@
+"""猜干员对比表格图片（KOOK / QQ 官方机器人交互消息使用）。"""
+
+import io
+
+from PIL import Image, ImageDraw
+
+from . import image
+
+_HEADERS = ('猜测', '星级', '职业', '子职业', '阵营', '位置', '公招')
+_COLUMN_WIDTHS = (150, 105, 100, 145, 150, 95, 105)
+_GAP = 6
+_PADDING_X = 10
+_PADDING_Y = 8
+_RADIUS = 8
+_BG = (246, 247, 249)
+_HEADER_BG = (47, 52, 61)
+_HEADER_TEXT = (255, 255, 255)
+_TEXT = (36, 41, 47)
+_CELL_NEUTRAL = (217, 222, 229)
+_CELL_GREEN = (188, 227, 194)
+_CELL_RED = (246, 186, 189)
+_MARK_GREEN = (32, 110, 52)
+_MARK_RED = (160, 38, 46)
+
+
+def _text_size(draw: ImageDraw.ImageDraw, text: str, font) -> tuple[int, int]:
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    return int(right - left), int(bottom - top)
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
+    value = str(text or '')
+    if not value:
+        return ['']
+    lines: list[str] = []
+    current = ''
+    for char in value:
+        candidate = current + char
+        width, _height = _text_size(draw, candidate, font)
+        if current and width > max_width:
+            lines.append(current)
+            current = char
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+    return lines or ['']
+
+
+def _draw_mark(draw: ImageDraw.ImageDraw, x: int, y: int, matched: bool) -> None:
+    color = _MARK_GREEN if matched else _MARK_RED
+    if matched:
+        draw.line(((x, y + 6), (x + 4, y + 10), (x + 12, y)), fill=color, width=2)
+    else:
+        draw.line(((x, y), (x + 10, y + 10)), fill=color, width=2)
+        draw.line(((x + 10, y), (x, y + 10)), fill=color, width=2)
+
+
+def _cell_values(answer: dict, guessed: dict) -> list[dict]:
+    exact_name = guessed.get('char_id') == answer.get('char_id')
+    answer_rarity = int(answer.get('rarity') or 0)
+    guessed_rarity = int(guessed.get('rarity') or 0)
+    if guessed_rarity == answer_rarity:
+        rarity_text = f'{guessed_rarity}★'
+        rarity_match = True
+    elif guessed_rarity > answer_rarity:
+        rarity_text = f'{guessed_rarity}★ ↓'
+        rarity_match = False
+    else:
+        rarity_text = f'{guessed_rarity}★ ↑'
+        rarity_match = False
+
+    def match_pair(guessed_value, answer_value) -> bool:
+        guessed_text = str(guessed_value or '').strip()
+        answer_text = str(answer_value or '').strip()
+        return guessed_text == answer_text
+
+    profession = str(guessed.get('profession') or '-')
+    sub_profession = str(guessed.get('sub_profession') or '-')
+    camp = str(guessed.get('camp') or '-')
+    position = str(guessed.get('position') or '-')
+    recruit = '可出' if guessed.get('recruit') else '不可出'
+    return [
+        {
+            'text': str(guessed.get('name') or guessed.get('char_id') or '未知'),
+            'matched': exact_name,
+            'neutral': not exact_name,
+        },
+        {'text': rarity_text, 'matched': rarity_match},
+        {'text': profession, 'matched': match_pair(guessed.get('profession'), answer.get('profession'))},
+        {
+            'text': sub_profession,
+            'matched': match_pair(guessed.get('sub_profession'), answer.get('sub_profession')),
+        },
+        {'text': camp, 'matched': match_pair(guessed.get('camp'), answer.get('camp'))},
+        {'text': position, 'matched': match_pair(guessed.get('position'), answer.get('position'))},
+        {
+            'text': recruit,
+            'matched': bool(guessed.get('recruit')) == bool(answer.get('recruit')),
+        },
+    ]
+
+
+def render_guess_table(answer: dict, guessed_operators: list[dict]) -> bytes | None:
+    """渲染猜干员历史猜测对比表 PNG；没有猜测记录时返回 None。"""
+    rows = [item for item in (guessed_operators or []) if isinstance(item, dict)]
+    if not rows:
+        return None
+    font_header = image.load_single_font(18, True)
+    font_body = image.load_single_font(18, False)
+    line_height = 23
+    measure_canvas = Image.new('RGB', (1, 1), _BG)
+    measure_draw = ImageDraw.Draw(measure_canvas)
+    width = sum(_COLUMN_WIDTHS) + _GAP * (len(_COLUMN_WIDTHS) - 1) + 28
+    header_height = 42
+
+    row_layouts = []
+    for operator in rows:
+        cells = _cell_values(answer, operator)
+        wrapped_cells = []
+        max_lines = 1
+        for index, cell in enumerate(cells):
+            inner_width = _COLUMN_WIDTHS[index] - _PADDING_X * 2 - (14 if index > 0 else 0)
+            lines = _wrap_text(measure_draw, cell['text'], font_body, max(20, inner_width))
+            wrapped_cells.append(lines)
+            max_lines = max(max_lines, len(lines))
+        row_height = max(46, max_lines * line_height + _PADDING_Y * 2)
+        row_layouts.append((cells, wrapped_cells, row_height))
+
+    height = 14 * 2 + header_height + _GAP + sum(layout[2] for layout in row_layouts) + _GAP * (len(rows) - 1)
+    canvas = Image.new('RGB', (width, height), _BG)
+    draw = ImageDraw.Draw(canvas)
+
+    def draw_cell(x: int, y: int, cell_width: int, cell_height: int, lines: list[str], fill, matched=None):
+        draw.rounded_rectangle((x, y, x + cell_width, y + cell_height), radius=_RADIUS, fill=fill)
+        total_height = len(lines) * line_height
+        text_y = y + (cell_height - total_height) // 2 + 1
+        for line in lines:
+            line_width, _line_height = _text_size(draw, line, font_body)
+            text_x = x + max(_PADDING_X, (cell_width - line_width) // 2)
+            if len(lines) == 1:
+                text_x = x + (cell_width - line_width) // 2
+            draw.text((text_x, text_y), line, font=font_body, fill=_TEXT)
+            text_y += line_height
+        if matched is not None:
+            _draw_mark(draw, x + cell_width - 17, y + 5, matched)
+
+    x_cursor = 14
+    y_cursor = 14
+    for index, header in enumerate(_HEADERS):
+        cell_width = _COLUMN_WIDTHS[index]
+        draw.rounded_rectangle(
+            (x_cursor, y_cursor, x_cursor + cell_width, y_cursor + header_height),
+            radius=_RADIUS,
+            fill=_HEADER_BG,
+        )
+        text_width, text_height = _text_size(draw, header, font_header)
+        draw.text(
+            (x_cursor + (cell_width - text_width) // 2, y_cursor + (header_height - text_height) // 2 - 1),
+            header,
+            font=font_header,
+            fill=_HEADER_TEXT,
+        )
+        x_cursor += cell_width + _GAP
+    y_cursor += header_height + _GAP
+
+    for cells, wrapped_cells, row_height in row_layouts:
+        x_cursor = 14
+        for index, cell in enumerate(cells):
+            cell_width = _COLUMN_WIDTHS[index]
+            if cell.get('neutral'):
+                fill = _CELL_NEUTRAL
+            elif cell.get('matched'):
+                fill = _CELL_GREEN
+            else:
+                fill = _CELL_RED
+            draw_cell(
+                x_cursor,
+                y_cursor,
+                cell_width,
+                row_height,
+                wrapped_cells[index],
+                fill,
+                cell.get('matched') if index > 0 else None,
+            )
+            x_cursor += cell_width + _GAP
+        y_cursor += row_height + _GAP
+
+    output = io.BytesIO()
+    canvas.save(output, format='PNG')
+    return output.getvalue()

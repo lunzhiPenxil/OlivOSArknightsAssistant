@@ -1240,12 +1240,15 @@ def test_guess_operator_game_flow(monkeypatch):
     assert '分支不同' in wrong_known
     assert '职业' not in wrong_known
     assert '已猜 1 次' in wrong_known
+    assert '发送 /方舟 猜干员 提示 可获取提示（剩余 3 条）' in wrong_known
+    assert '发送 提示' not in wrong_known
 
     event = FakeEvent(message='/方舟 猜干员 不存在的人')
     plugin_main.Event.private_message(event, proc)
     wrong_unknown = event.replies[-1]
     assert '没有找到名为「不存在的人」的干员' in wrong_unknown
     assert '本次不计入猜测' in wrong_unknown
+    assert '发送 /方舟 猜干员 提示 可获取提示（剩余 3 条）' in wrong_unknown
     state, error = storage.load_guess_state(proc, event)
     assert error is None
     assert state['guesses'] == 1
@@ -1267,6 +1270,9 @@ def test_guess_operator_game_flow(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
     assert '提示已经全部用完了（3 条）' in event.replies[-1]
+    assert '/方舟 猜干员 放弃' in event.replies[-1]
+    assert '发送答案' not in event.replies[-1]
+    assert '输入 放弃' not in event.replies[-1]
 
     event = FakeEvent(message='/方舟 猜干员 Amiya')
     plugin_main.Event.private_message(event, proc)
@@ -1274,6 +1280,28 @@ def test_guess_operator_game_flow(monkeypatch):
     assert '猜对了！答案就是 【阿米娅】★★★★★ 分支：中坚术师' in event.replies[-1]
     assert '共猜了 2 次。' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
+
+
+def test_guess_guide_uses_full_commands_after_hints_exhausted(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 猜干员 开始')
+    plugin_main.Event.private_message(event, proc)
+    for _ in range(3):
+        event = FakeEvent(message='/方舟 猜干员 提示')
+        plugin_main.Event.private_message(event, proc)
+
+    event = FakeEvent(message='/方舟 猜干员 银灰')
+    plugin_main.Event.private_message(event, proc)
+    guide = event.replies[-1]
+    assert '提示已用完，发送 /方舟 猜干员 放弃 可查看答案。' in guide
+    assert '发送 提示' not in guide
+
+    event = FakeEvent(message='/方舟 猜干员 不存在的人')
+    plugin_main.Event.private_message(event, proc)
+    assert '提示已用完，发送 /方舟 猜干员 放弃 可查看答案。' in event.replies[-1]
+    assert '发送 /方舟 猜干员 提示' not in event.replies[-1]
 
 
 def test_guess_operator_give_up_and_inactive_cases(monkeypatch):

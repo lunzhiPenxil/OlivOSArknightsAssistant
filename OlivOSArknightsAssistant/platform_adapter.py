@@ -29,39 +29,40 @@ MAX_BUTTONS_PER_ROW = 3
 QUICK_GENERAL_BUTTONS = [
     [
         make_button('🎲 单抽', '/方舟 单抽', 1),
-        make_button('🎰 十连', '/方舟 十连', 1),
         make_button('🃏 卡池', '/方舟 卡池', 0),
-    ]
+    ],
+    [make_button('🎰 十连', '/方舟 十连', 1)],
 ]
 QUICK_DRAW_BUTTONS = [
     [
         make_button('🎲 单抽', '/方舟 单抽', 1),
-        make_button('🎰 十连', '/方舟 十连', 1),
         make_button('📊 状态', '/方舟 状态', 0),
-    ]
+    ],
+    [make_button('🎰 十连', '/方舟 十连', 1)],
 ]
 QUICK_GUESS_BUTTONS = [
     [
-        make_button('🎯 我猜是…', '/方舟 猜干员 ', 1, 'input'),
         make_button('💡 提示', '/方舟 猜干员 提示', 1),
-        make_button('🏳️ 结束', '/方舟 猜干员 放弃', 0),
+        make_button('❓ 帮助', '/方舟 帮助', 0),
+        make_button('🏳️ 放弃', '/方舟 猜干员 放弃', 0),
     ],
-    [make_button('❓ 帮助', '/方舟 帮助', 0)],
+    [make_button('🎯 我猜是…', '/方舟 猜干员 ', 1, 'input')],
 ]
 QUICK_GUESS_END_BUTTONS = [
-    [
-        make_button('🎯 再来一局', '/方舟 猜干员', 1),
-        make_button('❓ 帮助', '/方舟 帮助', 0),
-    ]
+    [make_button('❓ 帮助', '/方舟 帮助', 0)],
+    [make_button('🎯 再来', '/方舟 猜干员', 1)],
 ]
 
 
 def _layout_buttons(buttons, sdk: str) -> list[list[dict]]:
-    """过滤当前平台不支持的按钮并按每行最多 3 个重新分行。"""
-    flat = []
+    """过滤当前平台不支持的按钮，保留显式分行并把超过 3 个的行拆成多行。"""
+    rows: list[list[dict]] = []
+    total = 0
+    max_total = MAX_BUTTONS_PER_ROW * 5
     for row in buttons or []:
         if not isinstance(row, (list, tuple)):
             continue
+        chunk: list[dict] = []
         for button in row:
             if not isinstance(button, dict):
                 continue
@@ -72,10 +73,18 @@ def _layout_buttons(buttons, sdk: str) -> list[list[dict]]:
             mode = str(button.get('mode') or 'send')
             if mode == 'input' and sdk != 'qqGuildv2_link':
                 continue
-            flat.append(button)
-            if len(flat) >= MAX_BUTTONS_PER_ROW * 5:
+            chunk.append(button)
+            total += 1
+            if len(chunk) >= MAX_BUTTONS_PER_ROW:
+                rows.append(chunk)
+                chunk = []
+            if total >= max_total:
                 break
-    return [flat[index : index + MAX_BUTTONS_PER_ROW] for index in range(0, len(flat), MAX_BUTTONS_PER_ROW)]
+        if chunk:
+            rows.append(chunk)
+        if total >= max_total:
+            break
+    return rows
 
 
 def _sdk(plugin_event) -> str:

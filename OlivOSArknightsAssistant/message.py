@@ -1147,6 +1147,14 @@ def _format_operator_brief(operator: dict) -> str:
     return f'【{operator.get("name", "")}】{stars}{suffix}'
 
 
+def _guess_continue_guide(normalized: dict) -> str:
+    """根据剩余提示数量给出可实际执行的后续指令引导。"""
+    remaining = max(0, guess.HINT_LIMIT - int(normalized.get('hints') or 0))
+    if remaining > 0:
+        return f'发送 /方舟 猜干员 提示 可获取提示（剩余 {remaining} 条）。'
+    return '提示已用完，发送 /方舟 猜干员 放弃 可查看答案。'
+
+
 def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:
     """读取当前猜干员会话与谜底干员；异常或无会话时直接回复并返回 (None, None)。"""
     state, error = storage.load_guess_state(Proc, plugin_event)
@@ -1217,7 +1225,8 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         if normalized['hints'] >= guess.HINT_LIMIT:
             utils.reply_message(
                 plugin_event,
-                f'提示已经全部用完了（{guess.HINT_LIMIT} 条），发送答案或输入 放弃 查看答案',
+                f'提示已经全部用完了（{guess.HINT_LIMIT} 条）。'
+                '发送 /方舟 猜干员 <干员名> 继续作答，或发送 /方舟 猜干员 放弃 查看答案。',
                 buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS),
             )
             return
@@ -1244,7 +1253,7 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         storage.clear_guess_state(Proc, plugin_event)
         utils.reply_message(
             plugin_event,
-            f'已放弃本次猜干员，答案是 {_format_operator_brief(operator)}。想要再玩请发送 /方舟 猜干员',
+            f'已放弃本次猜干员，答案是 {_format_operator_brief(operator)}。想要再玩请发送 /方舟 猜干员 开始',
             buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_END_BUTTONS),
         )
         return
@@ -1277,7 +1286,7 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         utils.reply_message(
             plugin_event,
             f'没有找到名为「{display_text}」的干员，本次不计入猜测。'
-            '请确认干员名称后再试，或发送 /方舟 猜干员 提示 获取提示。',
+            f'请确认干员名称后再试；{_guess_continue_guide(normalized)}',
             buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS),
         )
         return
@@ -1295,7 +1304,7 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         table_bytes = _guess_table_image(operator, normalized, Proc)
     utils.reply_message(
         plugin_event,
-        f'{feedback}\n已猜 {normalized["guesses"]} 次，继续加油！发送 提示 可获取提示。',
+        f'{feedback}\n已猜 {normalized["guesses"]} 次，继续加油！{_guess_continue_guide(normalized)}',
         buttons=buttons,
         image_bytes=table_bytes,
     )

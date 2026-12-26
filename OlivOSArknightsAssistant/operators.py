@@ -120,7 +120,7 @@ def load_builtin_operators() -> dict[str, dict]:
     """重新载入内置干员数据快照。"""
     text = _load_raw_text()
     if not text:
-        raise OperatorDataUnavailable('干员数据尚未载入，请等待自动同步或发送 /方舟 干员更新')
+        raise OperatorDataUnavailable('干员数据尚未载入，请等待自动同步或在 WebUI 缓存页手动刷新干员数据')
     try:
         payload = json.loads(text)
     except ValueError as exception_object:

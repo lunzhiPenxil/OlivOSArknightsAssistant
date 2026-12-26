@@ -110,6 +110,19 @@ def test_interactive_platform_detection_and_button_constants():
     assert '/方舟 卡池' in commands
     assert all(len(row) <= 3 for row in platform_adapter.QUICK_GENERAL_BUTTONS)
     assert all(len(row) <= 3 for row in platform_adapter.QUICK_DRAW_BUTTONS)
+    assert [[button['command'] for button in row] for row in platform_adapter.QUICK_GENERAL_BUTTONS] == [
+        ['/方舟 单抽', '/方舟 卡池'],
+        ['/方舟 十连'],
+    ]
+    assert [[button['command'] for button in row] for row in platform_adapter.QUICK_DRAW_BUTTONS] == [
+        ['/方舟 单抽', '/方舟 状态'],
+        ['/方舟 十连'],
+    ]
+    end_rows = platform_adapter.QUICK_GUESS_END_BUTTONS
+    assert [[button['command'] for button in row] for row in end_rows] == [
+        ['/方舟 帮助'],
+        ['/方舟 猜干员'],
+    ]
     guess_buttons = [button for row in platform_adapter.QUICK_GUESS_BUTTONS for button in row]
     guess_commands = [button['command'] for button in guess_buttons]
     assert '/方舟 猜干员 ' in guess_commands
@@ -205,16 +218,28 @@ def test_qq_private_and_text_only_markdown():
     rows = kwargs['keyboard']['content']['rows']
     assert len(rows) == 2
     assert [button['action']['data'] for button in rows[0]['buttons']] == [
-        '/方舟 猜干员 ',
         '/方舟 猜干员 提示',
+        '/方舟 帮助',
         '/方舟 猜干员 放弃',
     ]
-    assert rows[0]['buttons'][0]['action']['enter'] is False
-    assert rows[0]['buttons'][0]['render_data']['label'] == '🎯 我猜是…'
-    assert rows[0]['buttons'][1]['action']['enter'] is True
-    assert rows[0]['buttons'][1]['render_data']['style'] == 1
-    assert rows[0]['buttons'][2]['render_data']['style'] == 0
-    assert [button['action']['data'] for button in rows[1]['buttons']] == ['/方舟 帮助']
+    assert [button['render_data']['label'] for button in rows[0]['buttons']] == [
+        '💡 提示',
+        '❓ 帮助',
+        '🏳️ 放弃',
+    ]
+    assert [button['render_data']['style'] for button in rows[0]['buttons']] == [1, 0, 0]
+    assert all(button['action']['enter'] is True for button in rows[0]['buttons'])
+    assert [button['action']['data'] for button in rows[1]['buttons']] == ['/方舟 猜干员 ']
+    input_button = rows[1]['buttons'][0]
+    assert input_button['action']['enter'] is False
+    assert input_button['render_data']['style'] == 1
+    assert input_button['render_data']['label'] == '🎯 我猜是…'
+    end_labels = [
+        button['label']
+        for row in platform_adapter.QUICK_GUESS_END_BUTTONS
+        for button in row
+    ]
+    assert end_labels == ['❓ 帮助', '🎯 再来']
 
 
 def test_qq_guild_channel_splits_image_and_markdown():
@@ -544,12 +569,13 @@ def test_qq_draw_and_guess_use_interactive_messages(monkeypatch):
     assert '已开始猜干员' in start_call[1]['markdown']['content']
     start_rows = start_call[1]['keyboard']['content']['rows']
     assert [button['action']['data'] for button in start_rows[0]['buttons']] == [
-        '/方舟 猜干员 ',
         '/方舟 猜干员 提示',
+        '/方舟 帮助',
         '/方舟 猜干员 放弃',
     ]
-    assert start_rows[0]['buttons'][0]['action']['enter'] is False
-    assert [button['action']['data'] for button in start_rows[1]['buttons']] == ['/方舟 帮助']
+    assert [button['action']['data'] for button in start_rows[1]['buttons']] == ['/方舟 猜干员 ']
+    assert start_rows[1]['buttons'][0]['action']['enter'] is False
+    assert start_rows[1]['buttons'][0]['render_data']['label'] == '🎯 我猜是…'
 
     wrong_event = _make_event('qqGuildv2_link', message='/方舟 猜干员 银灰', extend={'flag_from_qq': True})
     plugin_main.Event.group_message(wrong_event, proc)

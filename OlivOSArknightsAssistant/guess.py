@@ -127,8 +127,16 @@ def identify_operator(text: str) -> dict | None:
     return None
 
 
+def _stat_value(operator: dict, key: str) -> int:
+    stats = operator.get('stats') if isinstance(operator.get('stats'), dict) else {}
+    try:
+        return int(stats.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def compare_guess(answer: dict, guessed: dict) -> str:
-    """比较错误猜测与答案的星级、职业、位置与阵营。"""
+    """比较错误猜测与答案的星级、伤害、血量、职业、位置与阵营。"""
     bits = []
     if int(guessed.get('rarity') or 0) > int(answer.get('rarity') or 0):
         bits.append('答案星级更低')
@@ -136,6 +144,22 @@ def compare_guess(answer: dict, guessed: dict) -> str:
         bits.append('答案星级更高')
     else:
         bits.append('星级相同')
+    guessed_atk = _stat_value(guessed, 'atk')
+    answer_atk = _stat_value(answer, 'atk')
+    if guessed_atk > answer_atk:
+        bits.append('答案伤害更低')
+    elif guessed_atk < answer_atk:
+        bits.append('答案伤害更高')
+    else:
+        bits.append('伤害相同')
+    guessed_hp = _stat_value(guessed, 'hp')
+    answer_hp = _stat_value(answer, 'hp')
+    if guessed_hp > answer_hp:
+        bits.append('答案血量更低')
+    elif guessed_hp < answer_hp:
+        bits.append('答案血量更高')
+    else:
+        bits.append('血量相同')
     if guessed.get('profession') == answer.get('profession'):
         bits.append('职业相同')
     else:

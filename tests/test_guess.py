@@ -130,31 +130,67 @@ def test_identify_operator():
 
 
 def test_compare_guess_directions_and_matches():
-    answer = {'name': '阿米娅', 'rarity': 5, 'profession': '术师', 'position': '远程位', 'camp': '罗德岛'}
+    answer = {
+        'name': '阿米娅',
+        'rarity': 5,
+        'profession': '术师',
+        'position': '远程位',
+        'camp': '罗德岛',
+        'stats': {'atk': 600, 'hp': 1480},
+    }
 
-    higher = {'name': '银灰', 'rarity': 6, 'profession': '近卫', 'position': '近战位', 'camp': '喀兰贸易'}
+    higher = {
+        'name': '银灰',
+        'rarity': 6,
+        'profession': '近卫',
+        'position': '近战位',
+        'camp': '喀兰贸易',
+        'stats': {'atk': 800, 'hp': 2000},
+    }
     text = guess.compare_guess(answer, higher)
     assert text.startswith('不是【银灰】：')
     assert '答案星级更低' in text
+    assert '答案伤害更低' in text
+    assert '答案血量更低' in text
     assert '职业不同' in text
     assert '位置不同' in text
     assert '阵营不同' in text
 
-    lower = {'name': '米格鲁', 'rarity': 3, 'profession': '重装', 'position': '近战位', 'camp': '罗德岛'}
+    lower = {
+        'name': '米格鲁',
+        'rarity': 3,
+        'profession': '重装',
+        'position': '近战位',
+        'camp': '罗德岛',
+        'stats': {'atk': 400, 'hp': 1000},
+    }
     text = guess.compare_guess(answer, lower)
     assert '答案星级更高' in text
+    assert '答案伤害更高' in text
+    assert '答案血量更高' in text
     assert '阵营相同' in text
 
-    same = {'name': '艾雅法拉', 'rarity': 5, 'profession': '术师', 'position': '远程位', 'camp': '罗德岛'}
+    same = {
+        'name': '艾雅法拉',
+        'rarity': 5,
+        'profession': '术师',
+        'position': '远程位',
+        'camp': '罗德岛',
+        'stats': {'atk': 600, 'hp': 1480},
+    }
     text = guess.compare_guess(answer, same)
     assert '星级相同' in text
+    assert '伤害相同' in text
+    assert '血量相同' in text
     assert '职业相同' in text
     assert '位置相同' in text
     assert '阵营相同' in text
 
-    sparse = {'char_id': 'char_x', 'rarity': 5, 'profession': '术师'}
+    sparse = {'char_id': 'char_x', 'rarity': 5, 'profession': '术师', 'stats': {'atk': 600, 'hp': 1480}}
     text = guess.compare_guess(answer, sparse)
-    assert text.startswith('不是【char_x】：星级相同，职业相同')
+    assert text.startswith('不是【char_x】：星级相同，伤害相同，血量相同，职业相同')
+    assert '答案伤害更高' in guess.compare_guess(answer, {'stats': {'atk': 'bad'}})
+    assert '答案血量更低' in guess.compare_guess(answer, {'stats': {'hp': 9999}})
 
     unnamed = {'rarity': 5, 'profession': '近卫'}
     assert guess.compare_guess(answer, unnamed).startswith('不是【未知】：')

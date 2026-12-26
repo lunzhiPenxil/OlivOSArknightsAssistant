@@ -6,8 +6,8 @@ from PIL import Image, ImageDraw
 
 from . import image
 
-_HEADERS = ('猜测', '星级', '职业', '子职业', '阵营', '位置', '公招')
-_COLUMN_WIDTHS = (150, 105, 100, 145, 150, 95, 105)
+_HEADERS = ('猜测', '星级', '伤害', '血量', '职业', '子职业', '阵营', '位置', '公招')
+_COLUMN_WIDTHS = (130, 90, 105, 105, 85, 120, 125, 85, 85)
 _GAP = 6
 _PADDING_X = 10
 _PADDING_Y = 8
@@ -56,6 +56,22 @@ def _draw_mark(draw: ImageDraw.ImageDraw, x: int, y: int, matched: bool) -> None
         draw.line(((x + 10, y), (x, y + 10)), fill=color, width=2)
 
 
+def _stat_int(operator: dict, key: str) -> int:
+    stats = operator.get('stats') if isinstance(operator.get('stats'), dict) else {}
+    try:
+        return int(stats.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _numeric_cell(guessed_value: int, answer_value: int) -> dict:
+    if guessed_value == answer_value:
+        return {'text': str(guessed_value), 'matched': True}
+    if guessed_value < answer_value:
+        return {'text': f'{guessed_value} ↑', 'matched': False}
+    return {'text': f'{guessed_value} ↓', 'matched': False}
+
+
 def _cell_values(answer: dict, guessed: dict) -> list[dict]:
     exact_name = guessed.get('char_id') == answer.get('char_id')
     answer_rarity = int(answer.get('rarity') or 0)
@@ -87,6 +103,8 @@ def _cell_values(answer: dict, guessed: dict) -> list[dict]:
             'neutral': not exact_name,
         },
         {'text': rarity_text, 'matched': rarity_match},
+        _numeric_cell(_stat_int(guessed, 'atk'), _stat_int(answer, 'atk')),
+        _numeric_cell(_stat_int(guessed, 'hp'), _stat_int(answer, 'hp')),
         {'text': profession, 'matched': match_pair(guessed.get('profession'), answer.get('profession'))},
         {
             'text': sub_profession,

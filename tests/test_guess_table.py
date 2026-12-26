@@ -24,6 +24,46 @@ def test_render_guess_table_returns_png_rows():
     assert height > 150
 
 
+def test_cell_values_include_damage_and_hp_arrows():
+    answer = {
+        'char_id': 'a',
+        'name': '答案',
+        'rarity': 5,
+        'profession': '术师',
+        'sub_profession': '中坚术师',
+        'camp': '罗德岛',
+        'position': '远程位',
+        'recruit': True,
+        'stats': {'atk': 600, 'hp': 1480},
+    }
+    guessed = {
+        'char_id': 'b',
+        'name': '猜测',
+        'rarity': 4,
+        'profession': '近卫',
+        'sub_profession': '领主',
+        'camp': '炎',
+        'position': '近战位',
+        'recruit': False,
+        'stats': {'atk': 500, 'hp': 2000},
+    }
+    cells = guess_table._cell_values(answer, guessed)
+    assert len(cells) == len(guess_table._HEADERS)
+    assert guess_table._HEADERS[2:4] == ('伤害', '血量')
+    assert cells[1]['matched'] is False
+    assert '↑' in cells[1]['text']
+    assert cells[2] == {'text': '500 ↑', 'matched': False}
+    assert cells[3] == {'text': '2000 ↓', 'matched': False}
+    assert cells[8]['text'] == '不可出'
+
+    equal = dict(guessed, rarity=5, stats={'atk': 600, 'hp': 1480})
+    equal_cells = guess_table._cell_values(answer, equal)
+    assert equal_cells[1] == {'text': '5★', 'matched': True}
+    assert equal_cells[2] == {'text': '600', 'matched': True}
+    assert equal_cells[3] == {'text': '1480', 'matched': True}
+    assert guess_table._numeric_cell(900, 600) == {'text': '900 ↓', 'matched': False}
+
+
 def test_render_guess_table_handles_empty_and_sparse_rows():
     answer = {
         'char_id': 'char_answer',
@@ -34,6 +74,7 @@ def test_render_guess_table_handles_empty_and_sparse_rows():
         'camp': '罗德岛',
         'position': '远程位',
         'recruit': True,
+        'stats': {'atk': 600, 'hp': 1500},
     }
     assert guess_table.render_guess_table(answer, []) is None
     assert guess_table.render_guess_table(answer, [None, 'bad']) is None

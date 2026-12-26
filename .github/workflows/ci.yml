@@ -70,6 +70,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e "./.ci/OlivOS[test]"
           python -m pip install requests
+      - name: Install CJK fonts for image tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
       - name: Generate operator data for tests
         run: python scripts/build_operators.py
       - name: Run tests with line and branch coverage

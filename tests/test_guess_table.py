@@ -2,13 +2,17 @@
 
 import io
 
+import pytest
 from PIL import Image
 
 import OlivOSArknightsAssistant.guess_table as guess_table
+import OlivOSArknightsAssistant.image as image
 import OlivOSArknightsAssistant.operators as operators
 
 
 def test_render_guess_table_returns_png_rows():
+    if image.find_font_path() is None:
+        pytest.skip('当前环境没有中文字体，无法绘制对比表格')
     answer = operators.find_operators('阿米娅')[0]
     guesses = [
         operators.find_operators('银灰')[0],
@@ -64,7 +68,16 @@ def test_cell_values_include_damage_and_hp_arrows():
     assert guess_table._numeric_cell(900, 600) == {'text': '900 ↓', 'matched': False}
 
 
+def test_render_guess_table_returns_none_without_font(monkeypatch):
+    answer = operators.find_operators('阿米娅')[0]
+    guesses = [operators.find_operators('银灰')[0]]
+    monkeypatch.setattr(image, 'find_font_path', lambda: None)
+    assert guess_table.render_guess_table(answer, guesses) is None
+
+
 def test_render_guess_table_handles_empty_and_sparse_rows():
+    if image.find_font_path() is None:
+        pytest.skip('当前环境没有中文字体，无法绘制对比表格')
     answer = {
         'char_id': 'char_answer',
         'name': '答案',

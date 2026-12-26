@@ -120,9 +120,11 @@ def _cell_values(answer: dict, guessed: dict) -> list[dict]:
 
 
 def render_guess_table(answer: dict, guessed_operators: list[dict]) -> bytes | None:
-    """渲染猜干员历史猜测对比表 PNG；没有猜测记录时返回 None。"""
+    """渲染猜干员历史猜测对比表 PNG；没有猜测记录或缺少中文字体时返回 None。"""
     rows = [item for item in (guessed_operators or []) if isinstance(item, dict)]
     if not rows:
+        return None
+    if image.find_font_path() is None:
         return None
     font_header = image.load_single_font(18, True)
     font_body = image.load_single_font(18, False)

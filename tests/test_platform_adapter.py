@@ -8,6 +8,7 @@ from fakes import FakeEvent, FakeProc
 from PIL import Image
 
 import OlivOSArknightsAssistant.guess as guess
+import OlivOSArknightsAssistant.guess_table as guess_table
 import OlivOSArknightsAssistant.image as image
 import OlivOSArknightsAssistant.main as plugin_main
 import OlivOSArknightsAssistant.operators as operators
@@ -499,6 +500,7 @@ def test_qq_draw_and_guess_use_interactive_messages(monkeypatch):
     plugin_main.Event.init(FakeEvent(), proc)
     png = _png_bytes(320, 180)
     monkeypatch.setattr(image, 'render_result', lambda *args, **kwargs: png)
+    monkeypatch.setattr(guess_table, 'render_guess_table', lambda *args, **kwargs: png)
 
     draw_event = _make_event(
         'qqGuildv2_link',

@@ -49,11 +49,11 @@ python -m pytest tests `
 
 ## 当前基线
 
-- 测试数：228（在支持 scheduleAPI 的核心下 229；开发版 OlivOS 会跳过 1 个定时任务声明测试）
-- 行覆盖率：93.21%（3841 / 4121）
-- 分支覆盖率：88.80%（1174 / 1322）
-- 行与分支综合覆盖率：92.14%
+- 测试数：229（在支持 scheduleAPI 的核心下 230；开发版 OlivOS 会跳过 1 个定时任务声明测试）
+- 行覆盖率：93.23%（3844 / 4123）
+- 分支覆盖率：88.90%（1177 / 1324）
+- 行与分支综合覆盖率：92.18%
 
 ## CI 顺序
 
-`.github/workflows/ci.yml` 固定为 `flake8 -> tests + coverage -> build`，前一步失败时后续任务不会执行。`test` job 在测试前运行 `scripts/build_operators.py` 生成测试用干员数据（不传给 `build` job），`build` job 从干净的仓库检出直接打包 OPK，因此 OPK 不含 `operators.json`，插件运行时通过在线同步获取干员数据。
+`.github/workflows/ci.yml` 固定为 `flake8 -> tests + coverage -> build`，前一步失败时后续任务不会执行。`test` job 会安装 `fonts-noto-cjk` 供中文图片测试使用，并在测试前运行 `scripts/build_operators.py` 生成测试用干员数据（不传给 `build` job），`build` job 从干净的仓库检出直接打包 OPK，因此 OPK 不含 `operators.json`，插件运行时通过在线同步获取干员数据。

@@ -64,13 +64,15 @@ def test_load_global_config_archives_corrupt_file():
     assert corrupt_files
 
 
-def test_load_user_state_returns_initial_state_without_database():
+def test_load_user_state_works_without_olivos_database():
     event = FakeEvent()
     proc = FakeProc()
-    proc.database = None
+    assert not hasattr(proc, 'database')
     state, error_text = storage.load_user_state(proc, event, gacha.BUILTIN_POOL)
     assert state == gacha.initial_state(gacha.BUILTIN_POOL)
-    assert error_text
+    assert error_text is None
+    assert storage.init_gacha_db() is True
+    assert os.path.isfile(storage.get_gacha_db_path())
 
 
 def test_load_user_state_reports_missing_user_id():
@@ -81,11 +83,15 @@ def test_load_user_state_reports_missing_user_id():
     assert error_text
 
 
-def test_load_user_state_reports_database_error():
+def test_load_user_state_reports_database_error(monkeypatch):
     event = FakeEvent()
-    proc = FakeProc()
-    proc.database.get_error = RuntimeError('db down')
-    state, error_text = storage.load_user_state(proc, event, gacha.BUILTIN_POOL)
+
+    def broken_open():
+        raise OSError('db down')
+
+    monkeypatch.setattr(storage, '_open_gacha_db', broken_open)
+    assert storage.init_gacha_db() is False
+    state, error_text = storage.load_user_state(FakeProc(), event, gacha.BUILTIN_POOL)
     assert state == gacha.initial_state(gacha.BUILTIN_POOL)
     assert '读取保底状态失败' in error_text
 
@@ -95,24 +101,44 @@ def test_save_and_load_user_state_round_trip():
     proc = FakeProc()
     pool = gacha.BUILTIN_POOL
     state = gacha.initial_state(pool)
+    state['selected_pool_id'] = 'pool-custom'
     group = gacha.get_pity_group(state, pool)
     group['pity_6'] = 17
     assert storage.save_user_state(proc, event, state) is True
 
-    loaded, error_text = storage.load_user_state(proc, event, pool)
+    # 新的 Proc 对象不共享内存，仍能读到 SQLite 中的保底状态
+    loaded, error_text = storage.load_user_state(FakeProc(), event, pool)
     assert error_text is None
-    assert loaded['selected_pool_id'] == pool.pool_id
+    assert loaded['selected_pool_id'] == 'pool-custom'
     loaded_group = gacha.get_pity_group(loaded, pool)
     assert loaded_group['pity_6'] == 17
 
 
-def test_save_user_state_handles_errors():
+def test_save_user_state_handles_errors(monkeypatch):
     event = FakeEvent()
-    proc = FakeProc()
-    proc.database.set_error = RuntimeError('disk full')
-    assert storage.save_user_state(proc, event, gacha.initial_state(gacha.BUILTIN_POOL)) is False
-    proc.database = None
-    assert storage.save_user_state(proc, event, gacha.initial_state(gacha.BUILTIN_POOL)) is False
+
+    def broken_open():
+        raise OSError('disk full')
+
+    monkeypatch.setattr(storage, '_open_gacha_db', broken_open)
+    assert storage.save_user_state(FakeProc(), event, gacha.initial_state(gacha.BUILTIN_POOL)) is False
+
+
+def test_load_user_state_clears_corrupt_json():
+    event = FakeEvent()
+    pool = gacha.BUILTIN_POOL
+    assert storage.save_user_state(FakeProc(), event, gacha.initial_state(pool)) is True
+    connection = sqlite3.connect(storage.get_gacha_db_path())
+    connection.execute("UPDATE gacha_states SET state_json = 'not-json'")
+    connection.commit()
+    connection.close()
+
+    state, error_text = storage.load_user_state(FakeProc(), event, pool)
+    assert state == gacha.initial_state(pool)
+    assert '保底状态数据损坏' in error_text
+    state, error_text = storage.load_user_state(FakeProc(), event, pool)
+    assert state == gacha.initial_state(pool)
+    assert error_text is None
 
 
 def test_save_user_state_requires_user_id():
@@ -122,18 +148,19 @@ def test_save_user_state_requires_user_id():
 
 
 def test_user_state_is_isolated_by_user():
-    proc = FakeProc()
     pool = gacha.BUILTIN_POOL
     event_a = FakeEvent(user_id=20001)
     event_b = FakeEvent(user_id=20002)
     state_a = gacha.initial_state(pool)
     group_a = gacha.get_pity_group(state_a, pool)
     group_a['pity_6'] = 5
-    storage.save_user_state(proc, event_a, state_a)
+    storage.save_user_state(FakeProc(), event_a, state_a)
 
-    loaded_b, _ = storage.load_user_state(proc, event_b, pool)
+    loaded_b, error_text = storage.load_user_state(FakeProc(), event_b, pool)
+    assert error_text is None
     assert gacha.get_pity_group(loaded_b, pool)['pity_6'] == 0
-    loaded_a, _ = storage.load_user_state(proc, event_a, pool)
+    loaded_a, error_text = storage.load_user_state(FakeProc(), event_a, pool)
+    assert error_text is None
     assert gacha.get_pity_group(loaded_a, pool)['pity_6'] == 5
 
 

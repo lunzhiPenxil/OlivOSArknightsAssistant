@@ -89,6 +89,7 @@ def handle_init(plugin_event, Proc) -> None:
     storage.ensure_global_config()
     history.init_db()
     reminders.init_db()
+    storage.init_gacha_db()
     storage.init_guess_db()
     _load_user_pools(Proc)
     _load_user_operators(Proc)
@@ -112,7 +113,7 @@ def handle_group_message(plugin_event, Proc) -> None:
 
 
 def handle_save(plugin_event, Proc) -> None:
-    """用户保底状态已实时写入 Proc.database，保存事件无需额外落盘。"""
+    """用户保底状态已实时写入 gacha.db，保存事件无需额外落盘。"""
     utils.debug_log(Proc, '明日方舟助手 save 事件完成')
 
 

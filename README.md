@@ -42,7 +42,7 @@ OlivOS 平台上的明日方舟助手机器人插件。已完成四期规划：�
   - 新寻访特惠：每个卡池前 10 次寻访内必得 1 名 5★ 或以上干员（每池一次）
   - UP 干员比例按卡池数据生效（如标准池 6★ 占 50%、限定池 70% 等），并支持加权干员（weightUp）
   - 保底分组：标准寻访（NORMAL/SINGLE）共享 6★ 保底计数（跨池继承，出 6★ 重置）；中坚寻访（CLASSIC*）独立一组；限定寻访、联合行动等其他卡池按池独立计数；同组换池保留 6★ 计数、重置新寻访特惠
-  - 保底计数按用户（平台 + 用户 ID）持久化，出 6★ 后重置
+  - 保底计数按用户（平台 + 用户 ID）持久化在插件自有 SQLite（`gacha.db`），出 6★ 后重置
 - 提醒与猜干员：
   - 提醒保存在 SQLite 中，由每分钟运行的定时任务检查到期并主动发送到创建提醒的私聊或群聊；需要 OlivOS 核心支持 `scheduleAPI` 且对应机器人账号在线
   - 理智提醒为一次性提醒，时间按「(上限 - 当前理智) × 6 分钟」计算；签到提醒为每日循环提醒（仅提醒，不执行游戏内自动签到）
@@ -94,7 +94,7 @@ OlivOS 平台上的明日方舟助手机器人插件。已完成四期规划：�
 - 在线更新的干员数据：`plugin/data/OlivOSArknightsAssistant/operators.json`（比内置数据更新时覆盖内置干员数据）
 - 抽卡记录与统计：`plugin/data/OlivOSArknightsAssistant/history.db`（SQLite，每用户最多保留 2000 条）
 - 理智/签到提醒：`plugin/data/OlivOSArknightsAssistant/reminders.db`（SQLite）
-- 用户保底状态与当前选中卡池：存放在 OlivOS 用户配置数据库（`Proc.database`），命名空间 `OlivOSArknightsAssistant`，键 `gacha_state`
+- 用户保底状态与当前选中卡池：`plugin/data/OlivOSArknightsAssistant/gacha.db`（SQLite，按平台 + 用户 ID 隔离，不依赖 OlivOS 自带数据库）
 - 猜干员会话：`plugin/data/OlivOSArknightsAssistant/guess.db`（SQLite，群聊按群共享、私聊按用户，跨插件重载保留进行中的游戏）
 
 ## 内置卡池数据

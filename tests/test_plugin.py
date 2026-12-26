@@ -70,6 +70,7 @@ def test_init_creates_data_dir_and_default_config():
     assert Path(config.plugin_data_dir, config.avatar_folder_name).is_dir()
     assert Path(config.plugin_data_dir, config.reminder_db_file_name).is_file()
     assert Path(config.plugin_data_dir, config.guess_db_file_name).is_file()
+    assert Path(config.plugin_data_dir, config.gacha_db_file_name).is_file()
     assert operators.operator_data_info()['builtin'] is True
 
 
@@ -193,12 +194,14 @@ def test_single_draw_text_mode_updates_persisted_state():
     assert '【寻访结果' in reply_text
     assert '单抽' in reply_text
     assert '连续未出6★' in reply_text
-    stored = next(iter(proc.database.user_configs.values()))
+    stored, error_text = storage.load_user_state(proc, event, gacha.default_pool())
+    assert error_text is None
     assert stored['total_draws'] == 1
 
     event2 = FakeEvent(message='/方舟 十连 文字')
     plugin_main.Event.group_message(event2, proc)
-    stored = next(iter(proc.database.user_configs.values()))
+    stored, error_text = storage.load_user_state(proc, event2, gacha.default_pool())
+    assert error_text is None
     assert stored['total_draws'] == 11
 
 
@@ -275,26 +278,32 @@ def test_image_render_failure_falls_back_to_text(monkeypatch):
     assert '图片生成失败' in reply_text
 
 
-def test_save_failure_is_reported_to_user():
+def test_save_failure_is_reported_to_user(monkeypatch):
     proc = FakeProc()
-    proc.database.set_error = RuntimeError('disk full')
+    monkeypatch.setattr(storage, 'save_user_state', lambda *args, **kwargs: False)
     event = FakeEvent(message='/方舟 单抽 文字')
     plugin_main.Event.group_message(event, proc)
     assert '保底状态保存失败' in event.replies[-1]
     assert '【寻访结果' in event.replies[-1]
 
 
-def test_load_failure_is_reported_to_user():
+def test_load_failure_is_reported_to_user(monkeypatch):
+    def broken_open():
+        raise OSError('db down')
+
+    monkeypatch.setattr(storage, '_open_gacha_db', broken_open)
     proc = FakeProc()
-    proc.database.get_error = RuntimeError('db down')
     event = FakeEvent(message='/方舟 单抽 文字')
     plugin_main.Event.group_message(event, proc)
     assert '读取保底状态失败' in event.replies[-1]
 
 
-def test_status_reports_load_failure():
+def test_status_reports_load_failure(monkeypatch):
+    def broken_open():
+        raise OSError('db down')
+
+    monkeypatch.setattr(storage, '_open_gacha_db', broken_open)
     proc = FakeProc()
-    proc.database.get_error = RuntimeError('db down')
     event = FakeEvent(message='/方舟 状态')
     plugin_main.Event.group_message(event, proc)
     assert '读取保底状态失败' in event.replies[-1]
@@ -333,7 +342,8 @@ def test_pool_list_and_switch_commands():
     event_switch = FakeEvent(message='/方舟 卡池 2')
     plugin_main.Event.group_message(event_switch, proc)
     assert f'已切换到卡池：{pools[1].name}' in event_switch.replies[-1]
-    state = next(iter(proc.database.user_configs.values()))
+    state, error_text = storage.load_user_state(proc, event_switch, gacha.default_pool())
+    assert error_text is None
     assert state['selected_pool_id'] == pools[1].pool_id
 
     event_switch2 = FakeEvent(message=f'/方舟 卡池 {pools[0].name}')
@@ -1356,7 +1366,7 @@ def test_guess_operator_group_shared_and_isolated(monkeypatch):
     assert '已开始猜干员！提示：★★★★★' in started
     assert '本局由群内成员共同参与' in started
 
-    # 模拟插件重载：新进程对象（Proc.database 为空）仍应读取到 SQLite 中的群进度
+    # 模拟插件重载：新进程对象仍应从 SQLite 读取到群进度
     reload_proc = FakeProc()
     guess_b = FakeEvent(message='/方舟 猜干员 银灰', user_id=20002, group_id=456)
     plugin_main.Event.group_message(guess_b, reload_proc)

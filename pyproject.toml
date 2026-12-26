@@ -3,9 +3,9 @@ requires = ["setuptools>=63.2.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "olivos-plugin-OlivOSPluginTemplate"
-version = "1.0.0"
-description = "这是OlivOS官方插件模板，而这是一条有关插件的简介。"
+name = "olivos-plugin-OlivOSArknightsAssistant"
+version = "0.1.0"
+description = "明日方舟助手：模拟抽卡（单抽/十连，图片/文字模式）"
 readme = "README.md"
 requires-python = ">=3.7"
 authors = []
@@ -29,15 +29,15 @@ test = [
 ]
 
 [project.urls]
-Repository = "https://github.com/OlivOS-Team/OlivOSPluginTemplate"
-Issues = "https://github.com/OlivOS-Team/OlivOSPluginTemplate/issues"
+Repository = "https://github.com/lunzhiPenxil/OlivOSArknightsAssistant"
+Issues = "https://github.com/lunzhiPenxil/OlivOSArknightsAssistant/issues"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers"
 
 [tool.coverage.run]
-source = ["OlivOSPluginTemplate"]
+source = ["OlivOSArknightsAssistant"]
 branch = true
 relative_files = true
 

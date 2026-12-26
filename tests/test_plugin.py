@@ -1,0 +1,256 @@
+"""插件契约与指令流程测试。"""
+
+import base64
+import io
+import json
+from pathlib import Path
+
+import pytest
+from fakes import FakeEvent, FakeProc
+from PIL import Image
+
+import OlivOSArknightsAssistant.config as config
+import OlivOSArknightsAssistant.gacha as gacha
+import OlivOSArknightsAssistant.image as image
+import OlivOSArknightsAssistant.main as plugin_main
+import OlivOSArknightsAssistant.message as message
+import OlivOSArknightsAssistant.storage as storage
+import OlivOSArknightsAssistant.utils as utils
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_ROOT = REPO_ROOT / 'OlivOSArknightsAssistant'
+
+
+def test_manifest_is_clean_utf8_json():
+    raw = (PLUGIN_ROOT / 'app.json').read_bytes()
+    assert raw.startswith(b'{')
+    manifest = json.loads(raw.decode('utf-8'))
+    assert manifest['namespace'] == config.plugin_name
+    assert manifest['message_mode'] == 'olivos_string'
+    assert manifest['name']
+    assert manifest['support']
+    assert 'menu_config' not in manifest
+    assert 'webui_config' not in manifest
+
+
+def test_plugin_ships_no_optional_ui():
+    assert not (PLUGIN_ROOT / 'gui.py').exists()
+    assert not (PLUGIN_ROOT / 'webui.py').exists()
+    assert not (PLUGIN_ROOT / 'webui').exists()
+    assert (PLUGIN_ROOT / 'data' / 'pool.json').is_file()
+
+
+def test_event_callbacks_exposed():
+    for name in ('init', 'init_after', 'private_message', 'group_message', 'save'):
+        assert callable(getattr(plugin_main.Event, name, None))
+
+
+def test_event_does_not_expose_unneeded_callbacks():
+    assert not hasattr(plugin_main.Event, 'menu')
+    assert not hasattr(plugin_main.Event, 'poke')
+
+
+def test_init_creates_data_dir_and_default_config():
+    event = FakeEvent()
+    proc = FakeProc()
+    plugin_main.Event.init(event, proc)
+    assert Path(config.plugin_data_dir).is_dir()
+    assert Path(config.plugin_data_dir, config.global_config_file_name).is_file()
+    assert Path(config.plugin_data_dir, config.avatar_folder_name).is_dir()
+
+
+def test_lifecycle_callbacks_are_safe():
+    proc = FakeProc()
+    event = FakeEvent()
+    plugin_main.Event.init_after(event, proc)
+    plugin_main.Event.save(event, proc)
+    assert proc.logs
+
+
+def test_command_parsing_variants():
+    info = utils.parse_arknights_command('/方舟 单抽')
+    assert info['is_command']
+    assert info['subcommand'] == '单抽'
+    assert info['argument'] == ''
+
+    info = utils.parse_arknights_command('/方舟 十连 文字')
+    assert info['subcommand'] == '十连'
+    assert info['argument'] == '文字'
+
+    info = utils.parse_arknights_command('/方舟单抽')
+    assert info['is_command']
+    assert info['subcommand'] == '单抽'
+
+    info = utils.parse_arknights_command('／方舟 帮助')
+    assert info['is_command']
+    assert info['subcommand'] == '帮助'
+
+    assert not utils.parse_arknights_command('方舟 单抽')['is_command']
+    assert not utils.parse_arknights_command('你好')['is_command']
+    assert not utils.parse_arknights_command('/方舟')['is_command']
+    assert not utils.parse_arknights_command('/other 单抽')['is_command']
+
+
+def test_non_command_message_is_silent():
+    event = FakeEvent(message='今天天气不错')
+    plugin_main.Event.group_message(event, FakeProc())
+    assert event.replies == []
+
+
+def test_at_other_user_is_ignored():
+    event = FakeEvent(message='[OP:at,id=99999,name=other] /方舟 帮助')
+    plugin_main.Event.group_message(event, FakeProc())
+    assert event.replies == []
+
+
+def test_at_self_and_reply_prefix_are_stripped():
+    event = FakeEvent(message='[OP:reply,id=123][OP:at,id=10001,name=tester] /方舟 帮助')
+    plugin_main.Event.group_message(event, FakeProc())
+    assert len(event.replies) == 1
+    assert '方舟助手' in event.replies[0]
+
+
+def test_help_and_status():
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 帮助')
+    plugin_main.Event.private_message(event, proc)
+    assert '单抽' in event.replies[-1]
+    assert gacha.BUILTIN_POOL.name in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 状态')
+    plugin_main.Event.private_message(event, proc)
+    status_text = event.replies[-1]
+    assert '状态' in status_text
+    assert '连续未出6★' in status_text
+    assert gacha.BUILTIN_POOL.name in status_text
+
+
+def test_unknown_subcommand_replies_hint():
+    event = FakeEvent(message='/方舟 不存在')
+    plugin_main.Event.private_message(event, FakeProc())
+    assert '未知指令' in event.replies[-1]
+
+
+def test_single_draw_text_mode_updates_persisted_state():
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 单抽 文字')
+    plugin_main.Event.group_message(event, proc)
+    reply_text = event.replies[-1]
+    assert '【寻访结果' in reply_text
+    assert '单抽' in reply_text
+    assert '连续未出6★' in reply_text
+    stored = next(iter(proc.database.user_configs.values()))
+    assert stored['total_draws'] == 1
+
+    event2 = FakeEvent(message='/方舟 十连 文字')
+    plugin_main.Event.group_message(event2, proc)
+    stored = next(iter(proc.database.user_configs.values()))
+    assert stored['total_draws'] == 11
+
+
+def test_ten_draw_text_lists_operators():
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 十连 文字')
+    plugin_main.Event.group_message(event, proc)
+    assert '十连' in event.replies[-1]
+
+
+def test_default_output_mode_comes_from_global_config(monkeypatch):
+    monkeypatch.setattr(image, 'load_avatar', lambda *args, **kwargs: None)
+    monkeypatch.setattr(image, '_load_elite_art', lambda *args, **kwargs: None)
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 单抽')
+    plugin_main.Event.group_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+
+    storage.save_global_config({'default_output_mode': 'text', 'avatar_enable': False})
+    event_text = FakeEvent(message='/方舟 单抽')
+    plugin_main.Event.group_message(event_text, proc)
+    assert '【寻访结果' in event_text.replies[-1]
+
+    event_image = FakeEvent(message='/方舟 单抽 图片')
+    plugin_main.Event.group_message(event_image, proc)
+    assert event_image.replies[-1].startswith('[OP:image,file=base64://')
+
+
+def test_image_mode_reply_is_valid_jpeg(monkeypatch):
+    monkeypatch.setattr(image, 'load_avatar', lambda *args, **kwargs: None)
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 十连 图片')
+    plugin_main.Event.group_message(event, proc)
+    reply_text = event.replies[-1]
+    assert reply_text.startswith('[OP:image,file=base64://')
+    b64 = reply_text.split('base64://', 1)[1].split('\n', 1)[0]
+    with Image.open(io.BytesIO(base64.b64decode(b64))) as rendered:
+        assert rendered.size == (image.CANVAS_WIDTH, image.CANVAS_HEIGHT)
+
+
+def test_single_draw_image_scene(monkeypatch):
+    if image.find_font_path() is None:
+        pytest.skip('当前环境没有中文字体，单抽画面会回退为卡片放大')
+    fake_art = Image.new('RGBA', (400, 400), (120, 80, 40, 200))
+    monkeypatch.setattr(image, '_load_elite_art', lambda operator, art_dir: fake_art)
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 单抽 图片')
+    plugin_main.Event.group_message(event, proc)
+    reply_text = event.replies[-1]
+    assert reply_text.startswith('[OP:image,file=base64://')
+    assert '连续未出6★' in reply_text
+    b64 = reply_text.split('base64://', 1)[1].split('\n', 1)[0]
+    with Image.open(io.BytesIO(base64.b64decode(b64))) as rendered:
+        assert rendered.size == (image.CANVAS_WIDTH, image.CANVAS_HEIGHT)
+
+
+def test_invalid_output_argument_replies_usage():
+    event = FakeEvent(message='/方舟 十连 动图')
+    plugin_main.Event.group_message(event, FakeProc())
+    assert '未知的输出模式参数' in event.replies[-1]
+
+
+def test_image_render_failure_falls_back_to_text(monkeypatch):
+    def broken_render(*args, **kwargs):
+        raise RuntimeError('pil broken')
+
+    monkeypatch.setattr(message.image, 'render_result', broken_render)
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 单抽 图片')
+    plugin_main.Event.group_message(event, proc)
+    reply_text = event.replies[-1]
+    assert '【寻访结果' in reply_text
+    assert '图片生成失败' in reply_text
+
+
+def test_save_failure_is_reported_to_user():
+    proc = FakeProc()
+    proc.database.set_error = RuntimeError('disk full')
+    event = FakeEvent(message='/方舟 单抽 文字')
+    plugin_main.Event.group_message(event, proc)
+    assert '保底状态保存失败' in event.replies[-1]
+    assert '【寻访结果' in event.replies[-1]
+
+
+def test_load_failure_is_reported_to_user():
+    proc = FakeProc()
+    proc.database.get_error = RuntimeError('db down')
+    event = FakeEvent(message='/方舟 单抽 文字')
+    plugin_main.Event.group_message(event, proc)
+    assert '读取保底状态失败' in event.replies[-1]
+
+
+def test_status_reports_load_failure():
+    proc = FakeProc()
+    proc.database.get_error = RuntimeError('db down')
+    event = FakeEvent(message='/方舟 状态')
+    plugin_main.Event.group_message(event, proc)
+    assert '读取保底状态失败' in event.replies[-1]
+
+
+def test_internal_error_is_reported(monkeypatch):
+    def broken_dispatch(plugin_event, Proc):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(message, 'dispatch_message', broken_dispatch)
+    event = FakeEvent(message='/方舟 帮助')
+    plugin_main.Event.group_message(event, FakeProc())
+    assert '内部错误' in event.replies[-1]

@@ -15,13 +15,13 @@ def main(path):
     branches = totals.get('num_branches', 0)
     covered_branches = totals.get('covered_branches', 0)
     lines = [
-        '## OlivOSPluginTemplate 覆盖率',
+        '## OlivOSArknightsAssistant 覆盖率',
         '',
-        f"- 行覆盖率：{totals.get('percent_statements_covered', 0):.2f}%",
-        f"- 已覆盖行：{totals['covered_lines']} / {totals['num_statements']}",
-        f"- 分支覆盖率：{totals.get('percent_branches_covered', 0):.2f}%",
-        f"- 已覆盖分支：{covered_branches} / {branches}",
-        f"- 行与分支综合覆盖率：{totals.get('percent_covered', 0):.2f}%",
+        f'- 行覆盖率：{totals.get("percent_statements_covered", 0):.2f}%',
+        f'- 已覆盖行：{totals["covered_lines"]} / {totals["num_statements"]}',
+        f'- 分支覆盖率：{totals.get("percent_branches_covered", 0):.2f}%',
+        f'- 已覆盖分支：{covered_branches} / {branches}',
+        f'- 行与分支综合覆盖率：{totals.get("percent_covered", 0):.2f}%',
         '',
         '### 缺口最大的文件',
         '',

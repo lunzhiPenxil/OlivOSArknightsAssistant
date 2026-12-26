@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TESTS_ROOT = Path(__file__).resolve().parent
 ORIGINAL_CWD = Path.cwd()
@@ -44,9 +43,7 @@ if OLIVOS_SOURCE is not None and str(OLIVOS_SOURCE) not in sys.path:
 
 def pytest_configure(config):
     if OLIVOS_SOURCE is None:
-        raise pytest.UsageError(
-            '未找到 OlivOS 源码。请设置 OLIVOS_SOURCE，或把主机仓库 checkout 到 .ci/OlivOS。'
-        )
+        raise pytest.UsageError('未找到 OlivOS 源码。请设置 OLIVOS_SOURCE，或把主机仓库 checkout 到 .ci/OlivOS。')
 
 
 def pytest_sessionstart(session):

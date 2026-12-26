@@ -1,12 +1,14 @@
-# OlivOSPluginTemplate 测试
+# OlivOSArknightsAssistant 测试
 
-这里保留一组最小的模板契约测试，用来确认以下内容没有被改坏：
+测试覆盖以下内容：
 
-- `app.json` 的命名空间、消息模式和单页 WebUI 声明；
-- `main.Event` 的常用回调入口；
-- 被动回复与 WebUI 消息桥示例。
+- `test_plugin.py`：`app.json` 清单契约（无 BOM、无界面配置）、`main.Event` 回调入口、指令解析与抽卡/状态/帮助/失败回退流程；
+- `test_gacha.py`：抽卡概率表、6★ 保底递增、新寻访特惠 5★ 保底、UP 分配与用户状态迁移；
+- `test_storage.py`：全局配置读写与用户保底状态（`Proc.database`）存取；
+- `test_image.py`：图片渲染输出、干员头像下载缓存、字体回退；
+- `fakes.py`：事件、Proc 与用户配置数据库的测试替身。
 
-模板使用者应在本目录继续添加自己的业务测试。不要把真实账号、真实模型请求或本地开发者配置写进测试。
+不要把真实账号、真实模型请求或本地开发者配置写进测试。
 
 ## 本地运行
 
@@ -20,7 +22,7 @@ python -m pytest tests -q
 ```powershell
 New-Item -ItemType Directory -Force test-results | Out-Null
 python -m pytest tests `
-  --cov=OlivOSPluginTemplate `
+  --cov=OlivOSArknightsAssistant `
   --cov-branch `
   --cov-context=test `
   --cov-report=term-missing `
@@ -30,16 +32,14 @@ python -m pytest tests `
   --junitxml=test-results/junit.xml
 ```
 
-覆盖率默认不设门槛；模板使用者稳定后可以自行加入 `--cov-fail-under`。
+覆盖率默认不设门槛。
 
-## 初始基线
+## 当前基线
 
-- 测试数：5
-- 行覆盖率：48.48%（32 / 66）
-- 分支覆盖率：20.59%（7 / 34）
-- 行与分支综合覆盖率：39.00%
-
-这个数字刻意偏低：模板只覆盖公共入口，具体业务分支应由使用者随实现一起补充。
+- 测试数：79
+- 行覆盖率：93.19%（1108 / 1189）
+- 分支覆盖率：87.33%（262 / 300）
+- 行与分支综合覆盖率：92.01%
 
 ## CI 顺序
 

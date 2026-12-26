@@ -116,6 +116,18 @@ def get_user_key(plugin_event) -> str:
     return f'{get_platform_from_event(plugin_event)}:{user_id}'
 
 
+def get_guess_scope_id(plugin_event) -> str:
+    """猜干员会话作用域：群聊按群共享，私聊按用户 ID。"""
+    group_id = get_group_id_from_event(plugin_event).strip()
+    if group_id not in ('', '-1', '0'):
+        data = getattr(plugin_event, 'data', None)
+        host_id = safe_str(getattr(data, 'host_id', '')).strip()
+        if host_id and host_id not in ('-1', '0'):
+            return f'group:{host_id}:{group_id}'
+        return f'group:{group_id}'
+    return get_sender_id_from_event(plugin_event)
+
+
 def get_current_bot_target_ids(plugin_event) -> list[str]:
     """返回所有可用于指名当前 Bot 的账号 ID（self_id、bot_info.id、sub_self_id）。"""
     target_id_list = []

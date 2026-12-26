@@ -69,6 +69,7 @@ def test_init_creates_data_dir_and_default_config():
     assert Path(config.plugin_data_dir, config.global_config_file_name).is_file()
     assert Path(config.plugin_data_dir, config.avatar_folder_name).is_dir()
     assert Path(config.plugin_data_dir, config.reminder_db_file_name).is_file()
+    assert Path(config.plugin_data_dir, config.guess_db_file_name).is_file()
     assert operators.operator_data_info()['builtin'] is True
 
 
@@ -1080,8 +1081,12 @@ def test_guess_operator_game_flow(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员 不存在的人')
     plugin_main.Event.private_message(event, proc)
     wrong_unknown = event.replies[-1]
-    assert '没有猜中：不存在的人' in wrong_unknown
-    assert '已猜 2 次' in wrong_unknown
+    assert '没有找到名为「不存在的人」的干员' in wrong_unknown
+    assert '本次不计入猜测' in wrong_unknown
+    state, error = storage.load_guess_state(proc, event)
+    assert error is None
+    assert state['guesses'] == 1
+    assert state['guessed_ids'] == ['char_172_svrash']
 
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
@@ -1104,7 +1109,7 @@ def test_guess_operator_game_flow(monkeypatch):
     plugin_main.Event.private_message(event, proc)
     assert event.replies[-1].startswith('[OP:image,file=base64://')
     assert '猜对了！答案就是 【阿米娅】' in event.replies[-1]
-    assert '共猜了 3 次。' in event.replies[-1]
+    assert '共猜了 2 次。' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
 
 
@@ -1146,16 +1151,17 @@ def test_guess_operator_invalid_state_and_errors(monkeypatch):
     assert '猜干员进度已失效' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
 
-    proc.database.get_error = RuntimeError('read boom')
-    event = FakeEvent(message='/方舟 猜干员 提示')
-    plugin_main.Event.private_message(event, proc)
-    assert '读取猜干员进度失败，请查看日志' in event.replies[-1]
-    proc.database.get_error = None
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'load_guess_state', lambda Proc, plugin_event: (None, 'read boom'))
+        event = FakeEvent(message='/方舟 猜干员 提示')
+        plugin_main.Event.private_message(event, proc)
+        assert '读取猜干员进度失败，请查看日志' in event.replies[-1]
 
-    proc.database.set_error = RuntimeError('write boom')
-    event = FakeEvent(message='/方舟 猜干员')
-    plugin_main.Event.private_message(event, proc)
-    assert '保存猜干员进度失败，请查看日志' in event.replies[-1]
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, 'save_guess_state', lambda Proc, plugin_event, state: False)
+        event = FakeEvent(message='/方舟 猜干员 开始')
+        plugin_main.Event.private_message(event, proc)
+        assert '保存猜干员进度失败，请查看日志' in event.replies[-1]
 
 
 def _amiya_operator_payload(name: str, generated_at: int) -> dict:
@@ -1330,3 +1336,71 @@ def test_operator_update_command(monkeypatch):
         assert '已保留原有干员数据' in event.replies[-1]
     finally:
         operators.load_builtin_operators()
+
+
+def test_guess_operator_group_shared_and_isolated(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+    monkeypatch.setattr(image, 'render_single_profile', lambda *args, **kwargs: b'fake-single-image')
+    proc = FakeProc()
+
+    group_event = FakeEvent(message='/方舟 猜干员 开始', user_id=20001, group_id=456)
+    private_event = FakeEvent(message='/方舟 猜干员 提示', user_id=20001, group_id=-1)
+    guild_event = FakeEvent(message='/方舟 猜干员 提示', user_id=20001, group_id=789)
+    guild_event.data.host_id = 'guild-a'
+    assert utils.get_guess_scope_id(group_event) == 'group:456'
+    assert utils.get_guess_scope_id(private_event) == '20001'
+    assert utils.get_guess_scope_id(guild_event) == 'group:guild-a:789'
+
+    plugin_main.Event.group_message(group_event, proc)
+    started = group_event.replies[-1]
+    assert '已开始猜干员！提示：★★★★★' in started
+    assert '本局由群内成员共同参与' in started
+
+    # 模拟插件重载：新进程对象（Proc.database 为空）仍应读取到 SQLite 中的群进度
+    reload_proc = FakeProc()
+    guess_b = FakeEvent(message='/方舟 猜干员 银灰', user_id=20002, group_id=456)
+    plugin_main.Event.group_message(guess_b, reload_proc)
+    assert '不是【银灰】' in guess_b.replies[-1]
+    assert '已猜 1 次' in guess_b.replies[-1]
+
+    hint_c = FakeEvent(message='/方舟 猜干员 提示', user_id=20003, group_id=456)
+    plugin_main.Event.group_message(hint_c, reload_proc)
+    assert '提示 1/3' in hint_c.replies[-1]
+
+    other_group = FakeEvent(message='/方舟 猜干员 提示', user_id=20001, group_id=789)
+    plugin_main.Event.group_message(other_group, reload_proc)
+    assert '还没有进行中的猜干员游戏' in other_group.replies[-1]
+
+    private_other = FakeEvent(message='/方舟 猜干员 提示', user_id=20004)
+    plugin_main.Event.private_message(private_other, reload_proc)
+    assert '还没有进行中的猜干员游戏' in private_other.replies[-1]
+
+    correct = FakeEvent(message='/方舟 猜干员 Amiya', user_id=20002, group_id=456)
+    plugin_main.Event.group_message(correct, reload_proc)
+    assert correct.replies[-1].startswith('[OP:image,file=base64://')
+    assert '猜对了！答案就是 【阿米娅】' in correct.replies[-1]
+    assert '共猜了 2 次。' in correct.replies[-1]
+    assert storage.load_guess_state(reload_proc, group_event) == (None, None)
+
+
+def test_guess_operator_persists_across_reload_for_private_chat(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+
+    started = FakeEvent(message='/方舟 猜干员 开始', user_id=20001)
+    plugin_main.Event.private_message(started, FakeProc())
+    assert '已开始猜干员' in started.replies[-1]
+
+    wrong = FakeEvent(message='/方舟 猜干员 银灰', user_id=20001)
+    plugin_main.Event.private_message(wrong, FakeProc())
+    assert '不是【银灰】' in wrong.replies[-1]
+    assert '已猜 1 次' in wrong.replies[-1]
+
+    state, error = storage.load_guess_state(FakeProc(), wrong)
+    assert error is None
+    assert state['char_id'] == 'char_002_amiya'
+    assert state['guesses'] == 1
+    assert 'char_172_svrash' in state['guessed_ids']
+
+    hint = FakeEvent(message='/方舟 猜干员 提示', user_id=20001)
+    plugin_main.Event.private_message(hint, FakeProc())
+    assert '提示 1/3' in hint.replies[-1]

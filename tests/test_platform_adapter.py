@@ -556,4 +556,4 @@ def test_qq_draw_and_guess_use_interactive_messages(monkeypatch):
     assert '/方舟 猜干员' in end_commands
     assert '/方舟 帮助' in end_commands
 
-    storage.clear_guess_state(proc, FakeEvent())
+    storage.clear_guess_state(proc, correct_event)

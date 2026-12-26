@@ -20,7 +20,7 @@
 - /方舟 签到提醒 [HH:MM]        设置每日签到提醒
 - /方舟 提醒列表                查看当前会话的提醒
 - /方舟 取消提醒 <编号|全部>    取消提醒
-- /方舟 猜干员 [答案|提示|放弃] 猜干员小游戏
+- /方舟 猜干员 [开始|答案|提示|放弃] 猜干员小游戏
 - /方舟 状态
 - /方舟 帮助
 
@@ -89,6 +89,7 @@ def handle_init(plugin_event, Proc) -> None:
     storage.ensure_global_config()
     history.init_db()
     reminders.init_db()
+    storage.init_guess_db()
     _load_user_pools(Proc)
     _load_user_operators(Proc)
     utils.info_log(Proc, '明日方舟助手 init 完成')
@@ -262,7 +263,7 @@ def build_help_text(pool: gacha.Pool, global_config: dict | None = None) -> str:
         '/方舟 理智提醒 <当前理智> [上限] — 理智回满时主动提醒',
         '/方舟 签到提醒 [HH:MM] — 设置每日签到提醒（默认 09:00）',
         '/方舟 提醒列表 / 取消提醒 <编号|全部> — 管理提醒',
-        '/方舟 猜干员 [答案|提示|放弃] — 猜干员小游戏',
+        '/方舟 猜干员 [开始|答案|提示|放弃] — 猜干员小游戏',
         '/方舟 状态 — 查看当前卡池与保底进度',
         '/方舟 帮助 — 显示本帮助',
         f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
@@ -999,7 +1000,7 @@ def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:
     """读取当前猜干员会话与谜底干员；异常或无会话时直接回复并返回 (None, None)。"""
     state, error = storage.load_guess_state(Proc, plugin_event)
     if error:
-        utils.error_log(Proc, f'读取猜干员进度失败：{error}')
+        utils.error_log(Proc, error)
         utils.reply_message(plugin_event, '读取猜干员进度失败，请查看日志')
         return None, None
     if state is None:
@@ -1023,9 +1024,16 @@ def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:
 
 
 def handle_guess(plugin_event, Proc, argument: str) -> None:
-    """猜干员小游戏：无参数开始、提示、放弃或提交答案。"""
+    """猜干员小游戏入口：群聊按群共享、私聊按用户；加锁避免同群并发覆盖状态。"""
+    with storage.guess_lock:
+        _handle_guess_locked(plugin_event, Proc, argument)
+
+
+def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
+    """猜干员小游戏：无参数或「开始」开局，提示、放弃或提交答案。"""
     raw = utils.safe_str(argument).strip()
-    if not raw:
+    keyword = raw.casefold()
+    if not raw or keyword in ('开始', 'start', '新游戏', '重新开始'):
         try:
             state = guess.start_game()
         except operators.OperatorDataUnavailable:
@@ -1038,15 +1046,19 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
         if operator is None:
             utils.reply_message(plugin_event, '猜干员数据异常，请稍后重试')
             return
+        group_id = utils.get_group_id_from_event(plugin_event).strip()
+        is_group = group_id not in ('', '-1', '0')
+        start_lines = ['已开始猜干员！' + guess.format_initial_hint(operator)]
+        if is_group:
+            start_lines.append('本局由群内成员共同参与，任意成员都可以作答、提示或放弃。')
+        start_lines.append('发送 /方舟 猜干员 <干员名> 作答，/方舟 猜干员 提示 获取提示，/方舟 猜干员 放弃 查看答案。')
         utils.reply_message(
             plugin_event,
-            '已开始猜干员！' + guess.format_initial_hint(operator) + '\n'
-            '发送 /方舟 猜干员 <干员名> 作答，/方舟 猜干员 提示 获取提示，/方舟 猜干员 放弃 查看答案。',
+            '\n'.join(start_lines),
             buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS),
         )
         return
 
-    keyword = raw.casefold()
     if keyword in ('提示', 'hint'):
         normalized, operator = _load_guess_operator(plugin_event, Proc)
         if normalized is None or operator is None:
@@ -1107,16 +1119,22 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
             image_bytes=image_bytes,
         )
         return
-    normalized['guesses'] += 1
     guessed = guess.identify_operator(raw)
-    if guessed is not None:
-        guessed_ids = list(normalized.get('guessed_ids') or [])
-        if guessed['char_id'] not in guessed_ids:
-            guessed_ids.append(guessed['char_id'])
-        normalized['guessed_ids'] = guessed_ids[-guess.GUESS_HISTORY_LIMIT :]
-        feedback = guess.compare_guess(operator, guessed)
-    else:
-        feedback = f'没有猜中：{raw}'
+    if guessed is None:
+        display_text = raw if len(raw) <= 30 else raw[:30] + '…'
+        utils.reply_message(
+            plugin_event,
+            f'没有找到名为「{display_text}」的干员，本次不计入猜测。'
+            '请确认干员名称后再试，或发送 /方舟 猜干员 提示 获取提示。',
+            buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS),
+        )
+        return
+    normalized['guesses'] += 1
+    guessed_ids = list(normalized.get('guessed_ids') or [])
+    if guessed['char_id'] not in guessed_ids:
+        guessed_ids.append(guessed['char_id'])
+    normalized['guessed_ids'] = guessed_ids[-guess.GUESS_HISTORY_LIMIT :]
+    feedback = guess.compare_guess(operator, guessed)
     if not storage.save_guess_state(Proc, plugin_event, normalized):
         utils.error_log(Proc, '保存猜干员进度失败')
     buttons = _quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS)

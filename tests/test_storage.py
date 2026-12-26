@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 
 from fakes import FakeEvent, FakeProc
 
@@ -134,3 +135,53 @@ def test_user_state_is_isolated_by_user():
     assert gacha.get_pity_group(loaded_b, pool)['pity_6'] == 0
     loaded_a, _ = storage.load_user_state(proc, event_a, pool)
     assert gacha.get_pity_group(loaded_a, pool)['pity_6'] == 5
+
+
+def test_guess_state_persists_in_sqlite_and_shares_group_scope():
+    assert storage.init_guess_db() is True
+    assert os.path.isfile(storage.get_guess_db_path())
+    event_a = FakeEvent(user_id=20001, group_id=456)
+    event_b = FakeEvent(user_id=20002, group_id=456)
+    event_private = FakeEvent(user_id=20001)
+    state = {'char_id': 'char_002_amiya', 'guesses': 1, 'hints': 0, 'guessed_ids': ['char_001']}
+    assert storage.save_guess_state(FakeProc(), event_a, state) is True
+
+    loaded, error_text = storage.load_guess_state(FakeProc(), event_b)
+    assert error_text is None
+    assert loaded == state
+    assert storage.load_guess_state(FakeProc(), event_private) == (None, None)
+
+    assert storage.clear_guess_state(FakeProc(), event_a) is True
+    assert storage.load_guess_state(FakeProc(), event_b) == (None, None)
+
+
+def test_guess_state_handles_missing_scope_and_corrupt_data():
+    event = FakeEvent()
+    event.data.user_id = ''
+    assert storage.load_guess_state(FakeProc(), event) == (None, '无法获取用户或群 ID')
+    assert storage.save_guess_state(FakeProc(), event, {}) is False
+    assert storage.clear_guess_state(FakeProc(), event) is False
+
+    valid_event = FakeEvent()
+    assert storage.save_guess_state(FakeProc(), valid_event, {'char_id': 'char_002_amiya'}) is True
+    connection = sqlite3.connect(storage.get_guess_db_path())
+    connection.execute("UPDATE guess_games SET state_json = 'not-json'")
+    connection.commit()
+    connection.close()
+    assert storage.load_guess_state(FakeProc(), valid_event) == (None, None)
+    assert storage.load_guess_state(FakeProc(), valid_event) == (None, None)
+
+
+def test_guess_state_handles_database_errors(monkeypatch):
+    event = FakeEvent()
+
+    def broken_open():
+        raise OSError('disk full')
+
+    monkeypatch.setattr(storage, '_open_guess_db', broken_open)
+    assert storage.init_guess_db() is False
+    loaded, error_text = storage.load_guess_state(FakeProc(), event)
+    assert loaded is None
+    assert '读取猜干员进度失败' in error_text
+    assert storage.save_guess_state(FakeProc(), event, {'char_id': 'char_002_amiya'}) is False
+    assert storage.clear_guess_state(FakeProc(), event) is False

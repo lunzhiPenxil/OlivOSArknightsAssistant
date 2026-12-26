@@ -32,6 +32,16 @@ def get_avatar_dir() -> str:
     return os.path.join(config.plugin_data_dir, config.avatar_folder_name)
 
 
+def get_avatar_icon_dir() -> str:
+    """干员方形头像图标缓存目录。"""
+    return os.path.join(config.plugin_data_dir, config.avatar_icon_folder_name)
+
+
+def get_material_icon_dir() -> str:
+    """材料图标缓存目录。"""
+    return os.path.join(config.plugin_data_dir, config.material_icon_folder_name)
+
+
 def get_art_dir() -> str:
     """单抽精一立绘缓存目录。"""
     return os.path.join(config.plugin_data_dir, config.art_folder_name)
@@ -76,6 +86,8 @@ def ensure_data_dir() -> None:
     """初始化数据目录（包含头像与立绘缓存目录）。"""
     try:
         utils.ensure_folder(get_avatar_dir())
+        utils.ensure_folder(get_avatar_icon_dir())
+        utils.ensure_folder(get_material_icon_dir())
         utils.ensure_folder(get_art_dir())
     except Exception as exception_object:
         utils.error_log(utils.get_runtime_proc(), f'创建插件数据目录失败：{exception_object!r}')
@@ -92,7 +104,7 @@ def load_global_config() -> dict[str, Any]:
     output_mode = raw.get('default_output_mode')
     if output_mode in (config.output_mode_image, config.output_mode_text):
         normalized['default_output_mode'] = output_mode
-    for bool_key in ('avatar_enable', 'pool_update_command_enable', 'operator_update_command_enable'):
+    for bool_key in ('pool_update_command_enable', 'operator_update_command_enable'):
         if isinstance(raw.get(bool_key), bool):
             normalized[bool_key] = raw[bool_key]
     return normalized

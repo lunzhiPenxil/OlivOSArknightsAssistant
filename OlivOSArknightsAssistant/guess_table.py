@@ -2,12 +2,15 @@
 
 import io
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from . import image
 
 _HEADERS = ('猜测', '星级', '伤害', '血量', '分支', '阵营', '位置')
-_COLUMN_WIDTHS = (130, 90, 105, 105, 120, 125, 85)
+_COLUMN_WIDTHS = (165, 90, 105, 105, 120, 125, 100)
+_AVATAR_SIZE = 38
+_AVATAR_RADIUS = 6
+_AVATAR_GAP = 8
 _GAP = 6
 _PADDING_X = 10
 _PADDING_Y = 8
@@ -112,7 +115,55 @@ def _cell_values(answer: dict, guessed: dict) -> list[dict]:
     ]
 
 
-def render_guess_table(answer: dict, guessed_operators: list[dict]) -> bytes | None:
+def _avatar_thumbnail(
+    operator: dict,
+    avatar_icon_dir: str | None,
+    size: int,
+) -> Image.Image | None:
+    """加载干员方形头像并裁成圆角缩略图；缺少目录或加载失败时返回 None。"""
+    if not avatar_icon_dir:
+        return None
+    char_id = str(operator.get('char_id') or '').strip()
+    if not char_id:
+        return None
+    try:
+        avatar = image.load_avatar_icon(char_id, avatar_icon_dir, True)
+    except Exception:
+        return None
+    if avatar is None:
+        return None
+    width, height = avatar.size
+    side = min(width, height)
+    left = (width - side) // 2
+    top = (height - side) // 2
+    crop = avatar.crop((left, top, left + side, top + side))
+    thumb = crop.resize((size, size), Image.Resampling.LANCZOS).convert('RGBA')
+    mask = Image.new('L', (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=_AVATAR_RADIUS, fill=255)
+    thumb.putalpha(ImageChops.multiply(thumb.getchannel('A'), mask))
+    return thumb
+
+
+def _draw_avatar_placeholder(draw: ImageDraw.ImageDraw, x: int, y: int, size: int) -> None:
+    """没有可用头像时绘制简洁人形占位。"""
+    draw.rounded_rectangle((x, y, x + size, y + size), radius=_AVATAR_RADIUS, fill=(214, 220, 228))
+    head = max(6, int(size * 0.28))
+    center_x = x + size // 2
+    head_top = y + int(size * 0.18)
+    draw.ellipse((center_x - head // 2, head_top, center_x + head // 2, head_top + head), fill=(150, 159, 172))
+    body_top = y + int(size * 0.58)
+    draw.rounded_rectangle(
+        (x + int(size * 0.22), body_top, x + int(size * 0.78), y + int(size * 0.9)),
+        radius=max(4, size // 5),
+        fill=(150, 159, 172),
+    )
+
+
+def render_guess_table(
+    answer: dict,
+    guessed_operators: list[dict],
+    avatar_icon_dir: str | None = None,
+) -> bytes | None:
     """渲染猜干员历史猜测对比表 PNG；没有猜测记录或缺少中文字体时返回 None。"""
     rows = [item for item in (guessed_operators or []) if isinstance(item, dict)]
     if not rows:
@@ -133,16 +184,32 @@ def render_guess_table(answer: dict, guessed_operators: list[dict]) -> bytes | N
         wrapped_cells = []
         max_lines = 1
         for index, cell in enumerate(cells):
-            inner_width = _COLUMN_WIDTHS[index] - _PADDING_X * 2 - (14 if index > 0 else 0)
+            reserved = 14 if index > 0 else _AVATAR_SIZE + _AVATAR_GAP
+            inner_width = _COLUMN_WIDTHS[index] - _PADDING_X * 2 - reserved
             lines = _wrap_text(measure_draw, cell['text'], font_body, max(20, inner_width))
             wrapped_cells.append(lines)
             max_lines = max(max_lines, len(lines))
         row_height = max(46, max_lines * line_height + _PADDING_Y * 2)
-        row_layouts.append((cells, wrapped_cells, row_height))
+        row_layouts.append((cells, wrapped_cells, row_height, operator))
 
     height = 14 * 2 + header_height + _GAP + sum(layout[2] for layout in row_layouts) + _GAP * (len(rows) - 1)
     canvas = Image.new('RGB', (width, height), _BG)
     draw = ImageDraw.Draw(canvas)
+
+    def draw_name_cell(x: int, y: int, cell_width: int, cell_height: int, lines: list[str], fill, avatar):
+        draw.rounded_rectangle((x, y, x + cell_width, y + cell_height), radius=_RADIUS, fill=fill)
+        avatar_x = x + _PADDING_X
+        avatar_y = y + (cell_height - _AVATAR_SIZE) // 2
+        if avatar is not None:
+            canvas.paste(avatar, (avatar_x, avatar_y), avatar)
+        else:
+            _draw_avatar_placeholder(draw, avatar_x, avatar_y, _AVATAR_SIZE)
+        text_x = avatar_x + _AVATAR_SIZE + _AVATAR_GAP
+        total_height = len(lines) * line_height
+        text_y = y + (cell_height - total_height) // 2 + 1
+        for line in lines:
+            draw.text((text_x, text_y), line, font=font_body, fill=_TEXT)
+            text_y += line_height
 
     def draw_cell(x: int, y: int, cell_width: int, cell_height: int, lines: list[str], fill, matched=None):
         draw.rounded_rectangle((x, y, x + cell_width, y + cell_height), radius=_RADIUS, fill=fill)
@@ -177,7 +244,8 @@ def render_guess_table(answer: dict, guessed_operators: list[dict]) -> bytes | N
         x_cursor += cell_width + _GAP
     y_cursor += header_height + _GAP
 
-    for cells, wrapped_cells, row_height in row_layouts:
+    for cells, wrapped_cells, row_height, operator in row_layouts:
+        avatar = _avatar_thumbnail(operator, avatar_icon_dir, _AVATAR_SIZE)
         x_cursor = 14
         for index, cell in enumerate(cells):
             cell_width = _COLUMN_WIDTHS[index]
@@ -187,15 +255,26 @@ def render_guess_table(answer: dict, guessed_operators: list[dict]) -> bytes | N
                 fill = _CELL_GREEN
             else:
                 fill = _CELL_RED
-            draw_cell(
-                x_cursor,
-                y_cursor,
-                cell_width,
-                row_height,
-                wrapped_cells[index],
-                fill,
-                cell.get('matched') if index > 0 else None,
-            )
+            if index == 0:
+                draw_name_cell(
+                    x_cursor,
+                    y_cursor,
+                    cell_width,
+                    row_height,
+                    wrapped_cells[index],
+                    fill,
+                    avatar,
+                )
+            else:
+                draw_cell(
+                    x_cursor,
+                    y_cursor,
+                    cell_width,
+                    row_height,
+                    wrapped_cells[index],
+                    fill,
+                    cell.get('matched'),
+                )
             x_cursor += cell_width + _GAP
         y_cursor += row_height + _GAP
 

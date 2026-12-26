@@ -459,13 +459,9 @@
             <label class="field">
               <span>默认输出模式</span>
               <select id="default-output-mode">
-                <option value="image">图片模式（原版寻访结果图）</option>
+                <option value="image">图片模式</option>
                 <option value="text">纯文字模式</option>
               </select>
-            </label>
-            <label class="checkbox">
-              <input id="avatar-enable" type="checkbox" />
-              <span>图片模式使用干员头像（关闭后使用纯色卡片且不联网下载头像）</span>
             </label>
             <label class="checkbox">
               <input id="pool-update-enable" type="checkbox" />
@@ -481,7 +477,7 @@
             </div>
           </form>
           <p class="hint">
-            指令后加“图片”或“文字”可临时覆盖默认输出模式；头像开关仅影响图片模式。在线更新指令开关默认关闭，关闭时帮助中不显示且指令不可用；开启后可在帮助中看到并使用。WebUI 的缓存刷新按钮不受这两个开关影响。
+            默认输出模式统一控制抽卡、干员、材料、公招、Box、记录、统计与猜干员是否输出图片；指令后加“图片”或“文字”可临时覆盖默认输出模式。在线更新指令开关默认关闭，关闭时帮助中不显示且指令不可用；开启后可在帮助中看到并使用。WebUI 的缓存刷新按钮不受这两个开关影响。
           </p>
         </div>
       </section>
@@ -782,7 +778,6 @@
       function renderSettings(settings) {
         if (!settings) return;
         $('default-output-mode').value = settings.default_output_mode === 'text' ? 'text' : 'image';
-        $('avatar-enable').checked = Boolean(settings.avatar_enable);
         $('pool-update-enable').checked = Boolean(settings.pool_update_command_enable);
         $('operator-update-enable').checked = Boolean(settings.operator_update_command_enable);
       }
@@ -1120,7 +1115,6 @@
           try {
             const response = await request(EVENTS.saveSettings, {
               default_output_mode: $('default-output-mode').value,
-              avatar_enable: $('avatar-enable').checked,
               pool_update_command_enable: $('pool-update-enable').checked,
               operator_update_command_enable: $('operator-update-enable').checked,
             });
@@ -1139,7 +1133,6 @@
 
         $('reset-settings').addEventListener('click', () => {
           $('default-output-mode').value = 'image';
-          $('avatar-enable').checked = true;
           $('pool-update-enable').checked = false;
           $('operator-update-enable').checked = false;
         });

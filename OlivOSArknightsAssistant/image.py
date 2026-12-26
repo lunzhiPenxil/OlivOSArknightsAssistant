@@ -215,6 +215,8 @@ BOLD_FONT_CANDIDATE_LIST = [
 ]
 
 _avatar_lock = threading.Lock()
+_avatar_icon_lock = threading.Lock()
+_material_icon_lock = threading.Lock()
 _thread_local = threading.local()
 _elite_art_memory: dict[tuple[str, str], Image.Image] = {}
 _light_scale_cache: dict = {}
@@ -343,10 +345,77 @@ def load_avatar(char_id: str, avatar_dir: str, allow_download: bool) -> Image.Im
     return image
 
 
-def _prefetch_avatars(results: list, avatar_dir: str, avatar_enable: bool) -> dict:
+def download_avatar_icon_image(char_id: str) -> Image.Image | None:
+    """从 PRTS 下载 180x180 干员方形头像（已按头部居中裁切）；失败返回 None。"""
+    url = config.avatar_icon_url_template.format(char_id=char_id)
+    response = _http_get(url, config.avatar_icon_request_timeout)
+    if response.status_code != 200:
+        return None
+    with Image.open(io.BytesIO(response.content)) as raw_image:
+        return raw_image.convert('RGBA').copy()
+
+
+def load_avatar_icon(char_id: str, icon_dir: str, allow_download: bool) -> Image.Image | None:
+    """读取缓存的干员方形头像图标，缺失且允许时下载并写缓存；失败返回 None。"""
+    if not allow_download:
+        return None
+
+    file_path = os.path.join(icon_dir, char_id + '.png')
+    with _avatar_icon_lock:
+        if os.path.isfile(file_path):
+            try:
+                with Image.open(file_path) as cached_image:
+                    return cached_image.convert('RGBA').copy()
+            except Exception as exception_object:
+                utils.error_log(utils.get_runtime_proc(), f'读取头像图标缓存失败（{file_path}）：{exception_object!r}')
+
+    try:
+        icon = download_avatar_icon_image(char_id)
+    except Exception as exception_object:
+        utils.error_log(utils.get_runtime_proc(), f'下载干员头像图标失败（{char_id}）：{exception_object!r}')
+        return None
+    if icon is None:
+        return None
+
+    _save_png_atomic(file_path, icon, '头像图标')
+    return icon
+
+
+def download_material_icon_image(icon_id: str) -> Image.Image | None:
+    """从 PRTS 下载材料/物品图标（183x183 PNG）；失败返回 None。"""
+    url = config.material_icon_url_template.format(icon_id=icon_id)
+    response = _http_get(url, config.material_icon_request_timeout)
+    if response.status_code != 200:
+        return None
+    with Image.open(io.BytesIO(response.content)) as raw_image:
+        return raw_image.convert('RGBA').copy()
+
+
+def load_material_icon(icon_id: str, icon_dir: str, allow_download: bool) -> Image.Image | None:
+    """读取缓存的材料图标，缺失且允许时下载并写缓存；失败返回 None。"""
+    if not allow_download:
+        return None
+    file_path = os.path.join(icon_dir, icon_id + '.png')
+    with _material_icon_lock:
+        if os.path.isfile(file_path):
+            try:
+                with Image.open(file_path) as cached_image:
+                    return cached_image.convert('RGBA').copy()
+            except Exception as exception_object:
+                utils.error_log(utils.get_runtime_proc(), f'读取材料图标缓存失败（{file_path}）：{exception_object!r}')
+    try:
+        icon = download_material_icon_image(icon_id)
+    except Exception as exception_object:
+        utils.error_log(utils.get_runtime_proc(), f'下载材料图标失败（{icon_id}）：{exception_object!r}')
+        return None
+    if icon is None:
+        return None
+    _save_png_atomic(file_path, icon, '材料图标')
+    return icon
+
+
+def _prefetch_avatars(results: list, avatar_dir: str) -> dict:
     """并发预取十连所需干员半身像（按 char_id 去重），返回 {char_id: Image | None}。"""
-    if not avatar_enable:
-        return {}
     char_ids = list(dict.fromkeys(operator.char_id for operator in results))
     if len(char_ids) <= 1:
         return {char_id: load_avatar(char_id, avatar_dir, True) for char_id in char_ids}
@@ -1160,7 +1229,7 @@ def _compose_single_scene(canvas: Image.Image, operator: Operator, art_dir: str)
 # ---------------------------------------------------------------------------
 # 对外入口
 # ---------------------------------------------------------------------------
-def _compose_single_card(canvas: Image.Image, operator: Operator, avatar_dir: str, avatar_enable: bool) -> None:
+def _compose_single_card(canvas: Image.Image, operator: Operator, avatar_dir: str) -> None:
     """单抽回退画面：把一张卡片按比例放大居中，光效/星级/职业图标同步放大。"""
     zoom = min(
         CANVAS_WIDTH * SINGLE_CARD_FILL / CARD_WIDTH,
@@ -1177,20 +1246,20 @@ def _compose_single_card(canvas: Image.Image, operator: Operator, avatar_dir: st
         _draw_six_light_band(canvas, card_x, card_w)
     else:
         _apply_light_effects(canvas, operator.rarity, CARD_WIDTH, CARD_HEIGHT, card_center, zoom, seed)
-    avatar = load_avatar(operator.char_id, avatar_dir, avatar_enable)
+    avatar = load_avatar(operator.char_id, avatar_dir, True)
     card = _composite_card(operator, avatar).resize((card_w, card_h), Image.Resampling.LANCZOS)
     canvas.paste(card, (card_x, card_y), card)
     _draw_star_strip(canvas, operator.rarity, card_x, card_y, card_w, zoom)
     _draw_profession_icon(canvas, operator, card_x, card_y, card_w, card_h, zoom)
 
 
-def _compose_ten(canvas: Image.Image, results: list, avatar_dir: str, avatar_enable: bool) -> None:
+def _compose_ten(canvas: Image.Image, results: list, avatar_dir: str) -> None:
     """十连：10 张卡片水平排列，逐张叠加光效、卡片、星级条与职业图标。"""
     count = len(results)
     total_width = count * CARD_WIDTH + (count - 1) * CARD_GAP
     start_x = (CANVAS_WIDTH - total_width) // 2
     card_y = (CANVAS_HEIGHT - CARD_HEIGHT) // 2
-    avatars = _prefetch_avatars(results, avatar_dir, avatar_enable)
+    avatars = _prefetch_avatars(results, avatar_dir)
 
     for index, operator in enumerate(results):
         card_x = start_x + index * (CARD_WIDTH + CARD_GAP)
@@ -1230,7 +1299,6 @@ def operator_from_profile(profile: dict) -> Operator:
 
 def render_single_profile(
     profile: dict,
-    avatar_enable: bool = True,
     avatar_dir: str | None = None,
     art_dir: str | None = None,
 ) -> bytes:
@@ -1239,7 +1307,6 @@ def render_single_profile(
         None,
         [operator_from_profile(profile)],
         None,
-        avatar_enable=avatar_enable,
         avatar_dir=avatar_dir,
         art_dir=art_dir,
     )
@@ -1249,7 +1316,6 @@ def render_result(
     pool,
     results: list,
     state: dict | None = None,
-    avatar_enable: bool = True,
     avatar_dir: str | None = None,
     art_dir: str | None = None,
 ) -> bytes:
@@ -1268,9 +1334,9 @@ def render_result(
     if count == 1:
         real_art_dir = art_dir or os.path.join(config.plugin_data_dir, config.art_folder_name)
         if not _compose_single_scene(canvas, results[0], real_art_dir):
-            _compose_single_card(canvas, results[0], real_avatar_dir, avatar_enable)
+            _compose_single_card(canvas, results[0], real_avatar_dir)
     else:
-        _compose_ten(canvas, results, real_avatar_dir, avatar_enable)
+        _compose_ten(canvas, results, real_avatar_dir)
 
     output = io.BytesIO()
     canvas.convert('RGB').save(output, format='JPEG', quality=92, subsampling=1)

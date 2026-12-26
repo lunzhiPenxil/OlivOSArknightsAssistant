@@ -65,7 +65,6 @@ def test_menu_state_returns_settings_and_cache_overview():
     assert state['ok'] is True
     assert state['settings'] == {
         'default_output_mode': 'image',
-        'avatar_enable': True,
         'pool_update_command_enable': False,
         'operator_update_command_enable': False,
     }
@@ -116,7 +115,6 @@ def test_save_settings_validation_and_persistence(monkeypatch):
         webui.EVENT_SAVE_SETTINGS,
         {
             'default_output_mode': 'text',
-            'avatar_enable': False,
             'pool_update_command_enable': True,
             'operator_update_command_enable': False,
         },
@@ -127,7 +125,6 @@ def test_save_settings_validation_and_persistence(monkeypatch):
     assert response['message'] == '设置已保存'
     assert storage.load_global_config() == {
         'default_output_mode': 'text',
-        'avatar_enable': False,
         'pool_update_command_enable': True,
         'operator_update_command_enable': False,
     }
@@ -136,14 +133,13 @@ def test_save_settings_validation_and_persistence(monkeypatch):
     assert toggled_state['settings']['operator_update_command_enable'] is False
 
     cases = [
-        ({'default_output_mode': 'bad', 'avatar_enable': True}, '默认输出模式无效'),
-        ({'default_output_mode': 'image', 'avatar_enable': 'yes'}, '头像开关必须为布尔值'),
+        ({'default_output_mode': 'bad'}, '默认输出模式无效'),
         (
-            {'default_output_mode': 'image', 'avatar_enable': True, 'pool_update_command_enable': 'yes'},
+            {'default_output_mode': 'image', 'pool_update_command_enable': 'yes'},
             '更新指令开关必须为布尔值',
         ),
         (
-            {'default_output_mode': 'image', 'avatar_enable': True, 'operator_update_command_enable': 1},
+            {'default_output_mode': 'image', 'operator_update_command_enable': 1},
             '更新指令开关必须为布尔值',
         ),
         (None, '设置数据格式不正确'),
@@ -158,12 +154,21 @@ def test_save_settings_validation_and_persistence(monkeypatch):
     monkeypatch.setattr(storage, 'save_global_config', lambda config_data: False)
     fail_event = FakeWebUIEvent(
         webui.EVENT_SAVE_SETTINGS,
-        {'default_output_mode': 'image', 'avatar_enable': True},
+        {'default_output_mode': 'image'},
     )
     plugin_main.Event.menu(fail_event, proc)
     fail_response = fail_event.sent[0][2]
     assert fail_response['ok'] is False
     assert '保存设置失败' in fail_response['error']
+
+
+def test_settings_page_removes_avatar_switch_and_old_image_label():
+    html = (Path(__file__).resolve().parents[1] / 'OlivOSArknightsAssistant' / 'webui' / 'index.html').read_text(
+        encoding='utf-8'
+    )
+    assert 'avatar-enable' not in html
+    assert '图片模式（原版寻访结果图）' not in html
+    assert '<option value="image">图片模式</option>' in html
 
 
 def test_browse_targets(monkeypatch):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import config
 
-_DATA_INFO: dict = {'generated_at': 0, 'source': '', 'builtin': True}
+_DATA_INFO: dict = {'generated_at': 0, 'source': '', 'version': 0, 'builtin': True}
 _OPERATORS: dict[str, dict] | None = None
 
 
@@ -102,10 +102,15 @@ def apply_operator_payload(payload: dict, builtin: bool = False) -> dict[str, di
         generated_at = int(payload.get('generated_at') or 0)
     except (TypeError, ValueError):
         generated_at = 0
+    try:
+        version = int(payload.get('version') or 0)
+    except (TypeError, ValueError):
+        version = 0
     _OPERATORS = entries
     _DATA_INFO = {
         'generated_at': generated_at,
         'source': str(payload.get('source') or ''),
+        'version': version,
         'builtin': builtin,
     }
     return _OPERATORS
@@ -140,7 +145,7 @@ def has_operator_data() -> bool:
 
 
 def operator_data_info() -> dict:
-    """返回当前生效干员数据的元信息（generated_at / source / 是否内置）。"""
+    """返回当前生效干员数据的元信息（generated_at / source / version / 是否内置）。"""
     get_operators()
     return dict(_DATA_INFO)
 
@@ -156,6 +161,21 @@ def operator_data_generated_at() -> int:
             return 0
     try:
         return int(_DATA_INFO.get('generated_at') or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def operator_data_version() -> int:
+    """当前生效干员数据的结构版本；无可用数据时返回 0。"""
+    if _OPERATORS is None:
+        if not _RAW_TEXT:
+            return 0
+        try:
+            load_builtin_operators()
+        except (ValueError, TypeError):
+            return 0
+    try:
+        return int(_DATA_INFO.get('version') or 0)
     except (TypeError, ValueError):
         return 0
 

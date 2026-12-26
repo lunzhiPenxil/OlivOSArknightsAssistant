@@ -2,7 +2,7 @@
 从公开数据源抓取并构建干员档案数据（供干员查询 / 材料 / 公招 / 猜干员使用）。
 
 数据源：
-- 干员表、技能表、卡池表（公开招募名单）、物品表（材料名称）：
+- 干员表、技能表、卡池表（公开招募名单）、物品表（材料名称与图标 ID）：
   Kengxxiao/ArknightsGameData 的 character_table.json / skill_table.json /
   gacha_table.json / item_table.json（jsDelivr 镜像，失败回退 gh-proxy）
 - 干员英文名 / 子职业 / 阵营：PRTS Wiki cargoquery 接口
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import requests
 
-from . import pools_update
+from . import config, pools_update
 
 CACHE_FILES = {
     'character_table.json': (
@@ -280,16 +280,29 @@ def item_name(item_table: dict, item_id: str) -> str:
     return str(item.get('name') or item_id)
 
 
+def item_icon_id(item_table: dict, item_id: str) -> str:
+    item = (item_table.get('items') or {}).get(str(item_id)) or {}
+    return str(item.get('iconId') or '')
+
+
 def extract_costs(costs, item_table: dict) -> list[dict]:
-    """把 [{id, count, type}] 格式的消耗转成 [{name, count}]（按名称合并）。"""
-    merged: dict[str, int] = {}
+    """把 [{id, count, type}] 格式的消耗转成 [{name, count, icon_id}]（按名称合并）。"""
+    merged: dict[str, dict] = {}
     for cost in costs or []:
         count = int(cost.get('count') or 0)
         if count <= 0:
             continue
-        name = item_name(item_table, str(cost.get('id') or ''))
-        merged[name] = merged.get(name, 0) + count
-    return [{'name': name, 'count': count} for name, count in merged.items()]
+        item_id = str(cost.get('id') or '')
+        name = item_name(item_table, item_id)
+        icon_id = item_icon_id(item_table, item_id)
+        entry = merged.get(name)
+        if entry is None:
+            merged[name] = {'name': name, 'count': count, 'icon_id': icon_id}
+        else:
+            entry['count'] += count
+            if not entry['icon_id'] and icon_id:
+                entry['icon_id'] = icon_id
+    return list(merged.values())
 
 
 def extract_materials(raw: dict, item_table: dict) -> dict:
@@ -304,11 +317,21 @@ def extract_materials(raw: dict, item_table: dict) -> dict:
         if costs:
             elite.append({'stage': stage, 'label': labels[stage], 'costs': costs})
 
-    totals: dict[str, int] = {}
+    totals: dict[str, dict] = {}
     for entry in raw.get('allSkillLvlup') or []:
         for cost in extract_costs(entry.get('lvlUpCost'), item_table):
-            totals[cost['name']] = totals.get(cost['name'], 0) + cost['count']
-    skill_levels = [{'name': name, 'count': count} for name, count in totals.items()]
+            existing = totals.get(cost['name'])
+            if existing is None:
+                totals[cost['name']] = {
+                    'name': cost['name'],
+                    'count': cost['count'],
+                    'icon_id': cost.get('icon_id', ''),
+                }
+            else:
+                existing['count'] += cost['count']
+                if not existing['icon_id'] and cost.get('icon_id'):
+                    existing['icon_id'] = cost['icon_id']
+    skill_levels = list(totals.values())
     return {'elite': elite, 'skill_levels': skill_levels}
 
 
@@ -380,7 +403,7 @@ def build_operators(
 
     ordered = dict(sorted(entries.items(), key=lambda item: (-item[1]['rarity'], item[1]['name'])))
     return {
-        'version': 1,
+        'version': config.operators_payload_version,
         'generated_at': int(time.time()),
         'source': (
             'ArknightsGameData character_table/skill_table/gacha_table/item_table (jsDelivr mirror) + PRTS cargoquery'

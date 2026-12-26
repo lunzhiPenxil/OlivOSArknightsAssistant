@@ -122,7 +122,13 @@ def test_extract_skills_mastery_and_blackboard():
         'skillType': 'AUTO',
     }
     skill_table = {'sk1': {'levels': levels}}
-    item_table = {'items': {'i1': {'name': '材料一'}, 'i2': {'name': '材料二'}, 'i3': {'name': '材料一'}}}
+    item_table = {
+        'items': {
+            'i1': {'name': '材料一', 'iconId': 'ICON1'},
+            'i2': {'name': '材料二', 'iconId': 'ICON2'},
+            'i3': {'name': '材料一', 'iconId': 'ICON1'},
+        }
+    }
     raw = {
         'skills': [
             {
@@ -146,15 +152,22 @@ def test_extract_skills_mastery_and_blackboard():
     assert skill['sp_type'] == 'INCREASE'
     assert skill['skill_type'] == 'AUTO'
     assert skill['mastery'] == [
-        [{'name': '材料一', 'count': 3}],
-        [{'name': 'i4', 'count': 3}],
+        [{'name': '材料一', 'count': 3, 'icon_id': 'ICON1'}],
+        [{'name': 'i4', 'count': 3, 'icon_id': ''}],
     ]
     assert operators_update.extract_costs([{'id': 'i1', 'count': 0}], item_table) == []
     assert operators_update.item_name(item_table, 'missing') == 'missing'
+    assert operators_update.item_icon_id(item_table, 'i1') == 'ICON1'
+    assert operators_update.item_icon_id(item_table, 'missing') == ''
 
 
 def test_extract_materials():
-    item_table = {'items': {'i1': {'name': '甲材料'}, 'i2': {'name': '乙材料'}}}
+    item_table = {
+        'items': {
+            'i1': {'name': '甲材料', 'iconId': 'ICON_A'},
+            'i2': {'name': '乙材料', 'iconId': 'ICON_B'},
+        }
+    }
     raw = {
         'phases': [
             {},
@@ -168,12 +181,12 @@ def test_extract_materials():
     }
     materials = operators_update.extract_materials(raw, item_table)
     assert materials['elite'] == [
-        {'stage': 1, 'label': '精英一', 'costs': [{'name': '甲材料', 'count': 3}]},
-        {'stage': 2, 'label': '精英二', 'costs': [{'name': '乙材料', 'count': 1}]},
+        {'stage': 1, 'label': '精英一', 'costs': [{'name': '甲材料', 'count': 3, 'icon_id': 'ICON_A'}]},
+        {'stage': 2, 'label': '精英二', 'costs': [{'name': '乙材料', 'count': 1, 'icon_id': 'ICON_B'}]},
     ]
     assert materials['skill_levels'] == [
-        {'name': '甲材料', 'count': 5},
-        {'name': '乙材料', 'count': 1},
+        {'name': '甲材料', 'count': 5, 'icon_id': 'ICON_A'},
+        {'name': '乙材料', 'count': 1, 'icon_id': 'ICON_B'},
     ]
     assert operators_update.extract_materials({}, item_table) == {'elite': [], 'skill_levels': []}
 
@@ -235,7 +248,7 @@ def test_build_operators_filters_and_orders():
         camp_logo_map,
         'logo_default.png',
     )
-    assert payload['version'] == 1
+    assert payload['version'] == 2
     assert payload['generated_at'] > 0
     assert list(payload['operators']) == ['char_a', 'char_b']
     first = payload['operators']['char_a']

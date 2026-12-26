@@ -7,13 +7,13 @@
 - /方舟 卡池                    查看可用卡池列表
 - /方舟 卡池 <编号|名称>        切换当前抽卡卡池
 - /方舟 卡池更新                从公开数据源在线更新卡池
-- /方舟 记录 [条数]             查看最近抽卡记录
-- /方舟 统计                    查看寻访统计
-- /方舟 box                     查看已获得的干员
-- /方舟 干员 <名称>             查询干员档案（属性/天赋/技能）
-- /方舟 材料 <名称>             查询干员培养材料（精英化/技能/专精）
+- /方舟 记录 [条数] [图片|文字] 查看最近抽卡记录
+- /方舟 统计 [图片|文字]         查看寻访统计
+- /方舟 box [图片|文字]          查看已获得的干员
+- /方舟 干员 <名称> [图片|文字]  查询干员档案（属性/天赋/技能）
+- /方舟 材料 <名称> [图片|文字]  查询干员培养材料（精英化/技能/专精）
 - /方舟 干员更新                从公开数据源在线更新干员数据
-- /方舟 公招 <标签...>          公开招募标签组合计算
+- /方舟 公招 <标签...> [图片|文字] 公开招募标签组合计算
 - /方舟 理智 <当前理智> [上限]  计算理智回满时间
 - /方舟 合成玉 [天数]           估算可获得合成玉
 - /方舟 理智提醒 <当前理智> [上限]  理智回满时主动提醒
@@ -25,7 +25,8 @@
 - /方舟 帮助
 
 输出模式默认值来自 plugin/data/<namespace>/global_config.json 的
-default_output_mode 字段，命令参数可以临时覆盖。
+default_output_mode 字段，统一控制所有图片/文字指令；支持模式参数的指令可用
+末尾的 图片/文字 临时覆盖（猜干员遵循默认输出模式）。
 """
 
 import os
@@ -35,6 +36,7 @@ from datetime import datetime, timedelta
 
 from . import (
     calc,
+    card_image,
     config,
     gacha,
     guess,
@@ -61,6 +63,42 @@ def _quick_buttons(plugin_event, buttons=None):
     return None
 
 
+def _extract_output_mode_argument(tokens: list[str]) -> tuple[list[str], str | None]:
+    """从参数 token 中提取 图片/文字 覆盖标记，其余参数保持原顺序。"""
+    remaining: list[str] = []
+    mode_argument = None
+    for token in tokens:
+        normalized = utils.safe_str(token).strip().casefold()
+        if normalized in config.output_mode_text_alias or normalized in config.output_mode_image_alias:
+            mode_argument = token
+        else:
+            remaining.append(token)
+    return remaining, mode_argument
+
+
+def _command_output_mode(mode_argument: str | None, global_config: dict) -> str:
+    """确定指令输出模式：参数标记优先，未传时使用全局默认输出模式。"""
+    if mode_argument:
+        resolved = resolve_output_mode(mode_argument, global_config)
+        if resolved is not None:
+            return resolved
+    return global_config.get('default_output_mode', config.output_mode_image)
+
+
+def _is_image_output(global_config: dict | None = None) -> bool:
+    config_data = global_config if global_config is not None else storage.load_global_config()
+    return config_data.get('default_output_mode', config.output_mode_image) != config.output_mode_text
+
+
+def _render_card_image(Proc, label: str, renderer):
+    """生成单张卡片图片；失败只记日志并返回 None，由调用方回退纯文本。"""
+    try:
+        return renderer()
+    except Exception as exception_object:
+        utils.error_log(Proc, f'{label}图片生成失败：{exception_object!r}')
+        return None
+
+
 def _guess_table_image(operator: dict, normalized: dict, Proc):
     """按历史猜测生成对比表格 PNG；无猜测记录或生成失败返回 None。"""
     guessed_ids = normalized.get('guessed_ids') or []
@@ -76,7 +114,11 @@ def _guess_table_image(operator: dict, normalized: dict, Proc):
     if not guessed_operators:
         return None
     try:
-        return guess_table.render_guess_table(operator, guessed_operators)
+        return guess_table.render_guess_table(
+            operator,
+            guessed_operators,
+            avatar_icon_dir=storage.get_avatar_icon_dir(),
+        )
     except Exception as exception_object:
         utils.error_log(Proc, f'猜干员对比表生成失败：{exception_object!r}')
         return None
@@ -249,16 +291,16 @@ def build_help_text(pool: gacha.Pool, global_config: dict | None = None) -> str:
     if config_data.get('pool_update_command_enable', False):
         lines.append('/方舟 卡池更新 — 从 PRTS 在线更新卡池数据')
     lines.extend([
-        '/方舟 记录 [条数] — 查看最近抽卡记录',
-        '/方舟 统计 — 查看寻访统计',
-        '/方舟 box — 查看已获得的干员',
-        '/方舟 干员 <名称> — 查询干员档案（属性/天赋/技能）',
-        '/方舟 材料 <名称> — 查询干员培养材料（精英化/技能/专精）',
+        '/方舟 记录 [条数] [图片|文字] — 查看最近抽卡记录',
+        '/方舟 统计 [图片|文字] — 查看寻访统计',
+        '/方舟 box [图片|文字] — 查看已获得的干员',
+        '/方舟 干员 <名称> [图片|文字] — 查询干员档案（属性/天赋/技能）',
+        '/方舟 材料 <名称> [图片|文字] — 查询干员培养材料（精英化/技能/专精）',
     ])
     if config_data.get('operator_update_command_enable', False):
         lines.append('/方舟 干员更新 — 从公开数据源在线更新干员数据')
     lines.extend([
-        '/方舟 公招 <标签...> — 公开招募标签组合计算',
+        '/方舟 公招 <标签...> [图片|文字] — 公开招募标签组合计算',
         '/方舟 理智 <当前理智> [上限] — 计算理智回满时间',
         '/方舟 合成玉 [天数] — 估算可获得合成玉',
         '/方舟 理智提醒 <当前理智> [上限] — 理智回满时主动提醒',
@@ -267,6 +309,7 @@ def build_help_text(pool: gacha.Pool, global_config: dict | None = None) -> str:
         '/方舟 猜干员 [开始|答案|提示|放弃] — 猜干员小游戏',
         '/方舟 状态 — 查看当前卡池与保底进度',
         '/方舟 帮助 — 显示本帮助',
+        '默认输出模式（图片/文字）可在 WebUI 设置中切换，指令后的图片/文字可临时覆盖',
         f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
     ])
     up_lines = gacha.format_up_summary(pool)
@@ -356,12 +399,10 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
         return
 
     try:
-        avatar_enable = bool(global_config.get('avatar_enable', True))
         image_bytes = image.render_result(
             pool,
             results,
             state,
-            avatar_enable=avatar_enable,
             avatar_dir=storage.get_avatar_dir(),
             art_dir=storage.get_art_dir(),
         )
@@ -532,9 +573,18 @@ def check_and_update_operators(Proc, force: bool = False) -> None:
             except Exception as exception_object:
                 utils.error_log(Proc, f'读取干员数据元信息失败：{exception_object!r}')
                 generated_at = 0
+            try:
+                data_version = operators.operator_data_version()
+            except Exception as exception_object:
+                utils.error_log(Proc, f'读取干员数据版本失败：{exception_object!r}')
+                data_version = 0
             interval_seconds = max(1, int(config.operators_auto_update_days)) * 86400
             age = time.time() - generated_at
-            if generated_at > 0 and 0 <= age < interval_seconds:
+            if (
+                generated_at > 0
+                and 0 <= age < interval_seconds
+                and data_version >= config.operators_payload_version
+            ):
                 utils.debug_log(Proc, '干员数据仍在有效期内，跳过自动更新')
                 return
         try:
@@ -591,12 +641,15 @@ def handle_pool_update(plugin_event, Proc) -> None:
 def handle_history(plugin_event, Proc, argument: str) -> None:
     """查看最近抽卡记录。"""
     raw = utils.safe_str(argument).strip()
+    tokens = raw.split() if raw else []
+    remaining, mode_argument = _extract_output_mode_argument(tokens)
     limit = 10
-    if raw:
-        if not raw.isdigit():
-            utils.reply_message(plugin_event, '用法：/方舟 记录 [条数]（条数 1~30）')
+    if remaining:
+        if len(remaining) != 1 or not remaining[0].isdigit():
+            utils.reply_message(plugin_event, '用法：/方舟 记录 [条数] [图片|文字]（条数 1~30）')
             return
-        limit = max(1, min(int(raw), 30))
+        limit = max(1, min(int(remaining[0]), 30))
+    output_mode = _command_output_mode(mode_argument, storage.load_global_config())
     user_key = utils.get_user_key(plugin_event)
     if not user_key:
         utils.reply_message(plugin_event, '无法获取用户 ID，暂时无法查询抽卡记录')
@@ -616,11 +669,31 @@ def handle_history(plugin_event, Proc, argument: str) -> None:
         time_text = time.strftime('%m-%d %H:%M', time.localtime(record['ts']))
         up_tag = ' [UP]' if record['is_up'] else ''
         lines.append(f'{index}. {time_text} · {record["rarity"]}★ {record["name"]}{up_tag} · {record["pool_name"]}')
-    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
+    text = '\n'.join(lines)
+    if output_mode == config.output_mode_text:
+        utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
+        return
+    image_bytes = _render_card_image(
+        Proc,
+        '抽卡记录',
+        lambda: card_image.render_history(
+            records,
+            total_draws,
+            avatar_icon_dir=storage.get_avatar_icon_dir(),
+        ),
+    )
+    caption = lines[0] if image_bytes is not None else text
+    utils.reply_message(plugin_event, caption, image_bytes=image_bytes, buttons=_quick_buttons(plugin_event))
 
 
-def handle_stats(plugin_event, Proc) -> None:
+def handle_stats(plugin_event, Proc, argument: str = '') -> None:
     """查看抽卡统计（各稀有度数量/占比、UP 数、平均 6★ 间隔与当前保底）。"""
+    tokens = utils.safe_str(argument).split()
+    remaining, mode_argument = _extract_output_mode_argument(tokens)
+    if remaining:
+        utils.reply_message(plugin_event, '用法：/方舟 统计 [图片|文字]')
+        return
+    output_mode = _command_output_mode(mode_argument, storage.load_global_config())
     user_key = utils.get_user_key(plugin_event)
     if not user_key:
         utils.reply_message(plugin_event, '无法获取用户 ID，暂时无法查询抽卡统计')
@@ -649,11 +722,33 @@ def handle_stats(plugin_event, Proc) -> None:
         lines.append(f'平均 6★ 间隔：{total / six_count:.1f} 抽')
     lines.append(f'UP 干员：{stats["up_count"]} 名')
     lines.append(f'当前卡池保底：连续未出6★ {group["pity_6"]} 抽（下次 {gacha.six_star_rate(group["pity_6"]):.0%}）')
-    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
+    next_six_rate = gacha.six_star_rate(group['pity_6'])
+    text = '\n'.join(lines)
+    if output_mode == config.output_mode_text:
+        utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
+        return
+    image_bytes = _render_card_image(
+        Proc,
+        '寻访统计',
+        lambda: card_image.render_stats(
+            stats,
+            group['pity_6'],
+            next_six_rate,
+            pool_name=pool.name,
+        ),
+    )
+    caption = f'【寻访统计】累计 {total} 抽' if image_bytes is not None else text
+    utils.reply_message(plugin_event, caption, image_bytes=image_bytes, buttons=_quick_buttons(plugin_event))
 
 
-def handle_box(plugin_event, Proc) -> None:
+def handle_box(plugin_event, Proc, argument: str = '') -> None:
     """查看已获得的干员（按稀有度汇总，去重并标注获得次数）。"""
+    tokens = utils.safe_str(argument).split()
+    remaining, mode_argument = _extract_output_mode_argument(tokens)
+    if remaining:
+        utils.reply_message(plugin_event, '用法：/方舟 box [图片|文字]')
+        return
+    output_mode = _command_output_mode(mode_argument, storage.load_global_config())
     user_key = utils.get_user_key(plugin_event)
     if not user_key:
         utils.reply_message(plugin_event, '无法获取用户 ID，暂时无法查询干员 Box')
@@ -672,7 +767,20 @@ def handle_box(plugin_event, Proc) -> None:
             continue
         detail = '、'.join(f'{row["name"]}×{row["count"]}' if row['count'] > 1 else row['name'] for row in items)
         lines.append(f'{rarity}★（{len(items)}）：{detail}')
-    utils.reply_message(plugin_event, '\n'.join(lines), buttons=_quick_buttons(plugin_event))
+    text = '\n'.join(lines)
+    if output_mode == config.output_mode_text:
+        utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
+        return
+    image_bytes = _render_card_image(
+        Proc,
+        '干员 Box',
+        lambda: card_image.render_box(
+            box,
+            avatar_icon_dir=storage.get_avatar_icon_dir(),
+        ),
+    )
+    caption = lines[0] if image_bytes is not None else text
+    utils.reply_message(plugin_event, caption, image_bytes=image_bytes, buttons=_quick_buttons(plugin_event))
 
 
 def _resolve_operator(plugin_event, argument: str, usage_text: str) -> dict | None:
@@ -704,29 +812,66 @@ def _resolve_operator(plugin_event, argument: str, usage_text: str) -> dict | No
 
 def handle_operator(plugin_event, Proc, argument: str) -> None:
     """按名称查询干员档案：基础信息、特性、满级属性、天赋与技能。"""
-    operator = _resolve_operator(plugin_event, argument, '用法：/方舟 干员 <名称>\n例如：/方舟 干员 阿米娅')
+    tokens = utils.safe_str(argument).split()
+    remaining, mode_argument = _extract_output_mode_argument(tokens)
+    query = ' '.join(remaining).strip()
+    output_mode = _command_output_mode(mode_argument, storage.load_global_config())
+    operator = _resolve_operator(
+        plugin_event,
+        query,
+        '用法：/方舟 干员 <名称> [图片|文字]\n例如：/方舟 干员 阿米娅',
+    )
     if operator is not None:
-        utils.reply_message(
-            plugin_event,
-            operators.format_operator(operator),
-            buttons=_quick_buttons(plugin_event),
+        text = operators.format_operator(operator)
+        if output_mode == config.output_mode_text:
+            utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
+            return
+        image_bytes = _render_card_image(
+            Proc,
+            '干员档案',
+            lambda: card_image.render_operator_profile(
+                operator,
+                avatar_icon_dir=storage.get_avatar_icon_dir(),
+            ),
         )
+        caption = text.splitlines()[0] if image_bytes is not None else text
+        utils.reply_message(plugin_event, caption, image_bytes=image_bytes, buttons=_quick_buttons(plugin_event))
 
 
 def handle_materials(plugin_event, Proc, argument: str) -> None:
     """按名称查询干员培养材料：精英化、技能升级与专精消耗。"""
-    operator = _resolve_operator(plugin_event, argument, '用法：/方舟 材料 <名称>\n例如：/方舟 材料 阿米娅')
+    tokens = utils.safe_str(argument).split()
+    remaining, mode_argument = _extract_output_mode_argument(tokens)
+    query = ' '.join(remaining).strip()
+    output_mode = _command_output_mode(mode_argument, storage.load_global_config())
+    operator = _resolve_operator(
+        plugin_event,
+        query,
+        '用法：/方舟 材料 <名称> [图片|文字]\n例如：/方舟 材料 阿米娅',
+    )
     if operator is not None:
-        utils.reply_message(
-            plugin_event,
-            operators.format_materials(operator),
-            buttons=_quick_buttons(plugin_event),
+        text = operators.format_materials(operator)
+        if output_mode == config.output_mode_text:
+            utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
+            return
+        image_bytes = _render_card_image(
+            Proc,
+            '培养材料',
+            lambda: card_image.render_operator_materials(
+                operator,
+                avatar_icon_dir=storage.get_avatar_icon_dir(),
+                material_icon_dir=storage.get_material_icon_dir(),
+            ),
         )
+        caption = text.splitlines()[0] if image_bytes is not None else text
+        utils.reply_message(plugin_event, caption, image_bytes=image_bytes, buttons=_quick_buttons(plugin_event))
 
 
 def handle_recruit(plugin_event, Proc, argument: str) -> None:
     """公开招募标签组合计算：给定 1~3 个标签，输出可能出现的干员与星级。"""
     raw_tags = operators.split_tags(argument)
+    raw_tags, mode_argument = _extract_output_mode_argument(raw_tags)
+    output_mode = _command_output_mode(mode_argument, storage.load_global_config())
     if not raw_tags:
         utils.reply_message(
             plugin_event,
@@ -757,11 +902,17 @@ def handle_recruit(plugin_event, Proc, argument: str) -> None:
     except operators.OperatorDataUnavailable:
         utils.reply_message(plugin_event, '干员数据尚未载入，正在自动同步；也可在 WebUI 缓存页手动刷新干员数据')
         return
-    utils.reply_message(
-        plugin_event,
-        operators.format_recruit_result(result),
-        buttons=_quick_buttons(plugin_event),
+    text = operators.format_recruit_result(result)
+    if output_mode == config.output_mode_text:
+        utils.reply_message(plugin_event, text, buttons=_quick_buttons(plugin_event))
+        return
+    image_bytes = _render_card_image(
+        Proc,
+        '公招结果',
+        lambda: card_image.render_recruit_result(result),
     )
+    caption = text.splitlines()[0] if image_bytes is not None else text
+    utils.reply_message(plugin_event, caption, image_bytes=image_bytes, buttons=_quick_buttons(plugin_event))
 
 
 def _parse_int(text: str) -> int | None:
@@ -1075,7 +1226,9 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         if not storage.save_guess_state(Proc, plugin_event, normalized):
             utils.error_log(Proc, '保存猜干员进度失败')
         buttons = _quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS)
-        table_bytes = _guess_table_image(operator, normalized, Proc) if buttons is not None else None
+        table_bytes = None
+        if buttons is not None and _is_image_output():
+            table_bytes = _guess_table_image(operator, normalized, Proc)
         utils.reply_message(
             plugin_event,
             f'提示 {normalized["hints"]}/{guess.HINT_LIMIT}：{hint}',
@@ -1102,16 +1255,15 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
     if guess.check_guess(operator, raw):
         storage.clear_guess_state(Proc, plugin_event)
         image_bytes = None
-        try:
-            global_config = storage.load_global_config()
-            image_bytes = image.render_single_profile(
-                operator,
-                avatar_enable=bool(global_config.get('avatar_enable', True)),
-                avatar_dir=storage.get_avatar_dir(),
-                art_dir=storage.get_art_dir(),
-            )
-        except Exception as exception_object:
-            utils.error_log(Proc, f'猜干员结算图片生成失败：{exception_object!r}')
+        if _is_image_output():
+            try:
+                image_bytes = image.render_single_profile(
+                    operator,
+                    avatar_dir=storage.get_avatar_dir(),
+                    art_dir=storage.get_art_dir(),
+                )
+            except Exception as exception_object:
+                utils.error_log(Proc, f'猜干员结算图片生成失败：{exception_object!r}')
         utils.reply_message(
             plugin_event,
             f'猜对了！答案就是 {_format_operator_brief(operator)}，共猜了 {normalized["guesses"] + 1} 次。',
@@ -1138,7 +1290,9 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
     if not storage.save_guess_state(Proc, plugin_event, normalized):
         utils.error_log(Proc, '保存猜干员进度失败')
     buttons = _quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_BUTTONS)
-    table_bytes = _guess_table_image(operator, normalized, Proc) if buttons is not None else None
+    table_bytes = None
+    if buttons is not None and _is_image_output():
+        table_bytes = _guess_table_image(operator, normalized, Proc)
     utils.reply_message(
         plugin_event,
         f'{feedback}\n已猜 {normalized["guesses"]} 次，继续加油！发送 提示 可获取提示。',
@@ -1181,10 +1335,10 @@ def dispatch_message(plugin_event, Proc) -> None:
         handle_history(plugin_event, Proc, argument)
         return
     if subcommand in ('统计', 'stats'):
-        handle_stats(plugin_event, Proc)
+        handle_stats(plugin_event, Proc, argument)
         return
     if subcommand.casefold() in ('box',):
-        handle_box(plugin_event, Proc)
+        handle_box(plugin_event, Proc, argument)
         return
     if subcommand in ('干员更新', '更新干员'):
         handle_operator_update(plugin_event, Proc)

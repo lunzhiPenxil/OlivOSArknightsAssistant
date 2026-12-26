@@ -30,6 +30,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ROOT = REPO_ROOT / 'OlivOSArknightsAssistant'
 
 
+def _assert_reply_png(reply_text: str) -> bytes:
+    assert reply_text.startswith('[OP:image,file=base64://')
+    encoded = reply_text.split('base64://', 1)[1].splitlines()[0]
+    data = base64.b64decode(encoded)
+    assert data.startswith(bytes([0x89]) + b'PNG')
+    return data
+
+
 def test_manifest_is_clean_utf8_json():
     raw = (PLUGIN_ROOT / 'app.json').read_bytes()
     assert raw.startswith(b'{')
@@ -221,7 +229,7 @@ def test_default_output_mode_comes_from_global_config(monkeypatch):
     plugin_main.Event.group_message(event, proc)
     assert event.replies[-1].startswith('[OP:image,file=base64://')
 
-    storage.save_global_config({'default_output_mode': 'text', 'avatar_enable': False})
+    storage.save_global_config({'default_output_mode': 'text'})
     event_text = FakeEvent(message='/方舟 单抽')
     plugin_main.Event.group_message(event_text, proc)
     assert '【寻访结果' in event_text.replies[-1]
@@ -229,6 +237,119 @@ def test_default_output_mode_comes_from_global_config(monkeypatch):
     event_image = FakeEvent(message='/方舟 单抽 图片')
     plugin_main.Event.group_message(event_image, proc)
     assert event_image.replies[-1].startswith('[OP:image,file=base64://')
+
+
+def test_global_text_mode_and_per_command_image_override():
+    proc = FakeProc()
+    draw_event = FakeEvent(message='/方舟 十连 文字')
+    plugin_main.Event.group_message(draw_event, proc)
+    storage.save_global_config({'default_output_mode': 'text'})
+
+    event = FakeEvent(message='/方舟 干员 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '天赋：' in event.replies[-1]
+    assert '技能：' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 干员 阿米娅 图片')
+    plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+    _assert_reply_png(event.replies[-1])
+
+    event = FakeEvent(message='/方舟 材料 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '精英一：' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 材料 阿米娅 图片')
+    plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+    _assert_reply_png(event.replies[-1])
+
+    event = FakeEvent(message='/方舟 公招 高级资深 术师')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '【公招计算】标签：高级资深干员、术师干员' in event.replies[-1]
+    assert '必出 6★ 干员' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 公招 高级资深 术师 图片')
+    plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+    _assert_reply_png(event.replies[-1])
+
+    event = FakeEvent(message='/方舟 记录 5')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '【最近抽卡记录】' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 记录 5 图片')
+    plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+    _assert_reply_png(event.replies[-1])
+
+    event = FakeEvent(message='/方舟 统计')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '【寻访统计】' in event.replies[-1]
+    assert '累计抽卡：10 抽' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 统计 图片')
+    plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+    _assert_reply_png(event.replies[-1])
+
+    event = FakeEvent(message='/方舟 box')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '【干员 Box】' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 box 图片')
+    plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
+    _assert_reply_png(event.replies[-1])
+
+    storage.save_global_config({'default_output_mode': 'image'})
+    event = FakeEvent(message='/方舟 干员 阿米娅 文字')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '天赋：' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 记录 文字')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '【最近抽卡记录】' in event.replies[-1]
+
+
+def test_guess_images_follow_default_output_mode(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+    calls = []
+    monkeypatch.setattr(
+        image,
+        'render_single_profile',
+        lambda *args, **kwargs: calls.append(1) or b'fake-single-image',
+    )
+    storage.save_global_config({'default_output_mode': 'text'})
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 猜干员 开始')
+    plugin_main.Event.private_message(event, proc)
+    assert '已开始猜干员' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 银灰')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '不是【银灰】' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '提示 1/3' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 Amiya')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '猜对了！答案就是 【阿米娅】' in event.replies[-1]
+    assert calls == []
 
 
 def test_image_mode_reply_is_valid_jpeg(monkeypatch):
@@ -378,18 +499,24 @@ def test_draw_records_history_and_history_commands():
     record_event = FakeEvent(message='/方舟 记录 5')
     plugin_main.Event.group_message(record_event, proc)
     records_text = record_event.replies[-1]
+    assert records_text.startswith('[OP:image,file=base64://')
     assert '最近抽卡记录' in records_text
     assert '累计 10 抽' in records_text
+    _assert_reply_png(records_text)
 
     stats_event = FakeEvent(message='/方舟 统计')
     plugin_main.Event.group_message(stats_event, proc)
     stats_text = stats_event.replies[-1]
+    assert stats_text.startswith('[OP:image,file=base64://')
     assert '寻访统计' in stats_text
-    assert '累计抽卡：10 抽' in stats_text
+    assert '累计 10 抽' in stats_text
+    _assert_reply_png(stats_text)
 
     box_event = FakeEvent(message='/方舟 box')
     plugin_main.Event.group_message(box_event, proc)
+    assert box_event.replies[-1].startswith('[OP:image,file=base64://')
     assert '干员 Box' in box_event.replies[-1]
+    _assert_reply_png(box_event.replies[-1])
 
 
 def test_history_commands_when_empty_and_invalid():
@@ -690,13 +817,35 @@ def test_operator_command_profile_usage_and_not_found():
     event = FakeEvent(message='/方舟 干员 阿米娅')
     plugin_main.Event.private_message(event, proc)
     profile = event.replies[-1]
-    assert profile.startswith('【阿米娅】★★★★★ 术师')
-    assert '天赋：' in profile
-    assert '技能：' in profile
+    assert profile.startswith('[OP:image,file=base64://')
+    assert '【阿米娅】★★★★★ 术师·中坚术师' in profile
+    _assert_reply_png(profile)
 
     event = FakeEvent(message='/方舟 干员 绝对不存在的干员')
     plugin_main.Event.private_message(event, proc)
     assert '没有找到干员：绝对不存在的干员' in event.replies[-1]
+
+
+def test_operator_card_image_failure_falls_back_to_text(monkeypatch):
+    proc = FakeProc()
+    monkeypatch.setattr(message.card_image, 'render_operator_profile', lambda *args, **kwargs: None)
+    event = FakeEvent(message='/方舟 干员 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    profile = event.replies[-1]
+    assert not profile.startswith('[OP:image')
+    assert '天赋：' in profile
+    assert '技能：' in profile
+
+    def broken_render(*args, **kwargs):
+        raise RuntimeError('card broken')
+
+    monkeypatch.setattr(message.card_image, 'render_operator_profile', broken_render)
+    event = FakeEvent(message='/方舟 干员 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    profile = event.replies[-1]
+    assert not profile.startswith('[OP:image')
+    assert '天赋：' in profile
+    assert any('干员档案图片生成失败' in text for _, text in proc.logs)
 
 
 def test_operator_command_alias_and_multiple_matches():
@@ -724,10 +873,9 @@ def test_materials_command_usage_profile_and_not_found():
     event = FakeEvent(message='/方舟 培养 阿米娅')
     plugin_main.Event.private_message(event, proc)
     materials = event.replies[-1]
-    assert materials.startswith('【阿米娅 · 培养材料】')
-    assert '精英一：' in materials
-    assert '技能 1→7 级：' in materials
-    assert '专精一：' in materials
+    assert materials.startswith('[OP:image,file=base64://')
+    assert '【阿米娅 · 培养材料】' in materials
+    _assert_reply_png(materials)
 
     event = FakeEvent(message='/方舟 养成 绝对不存在的干员')
     plugin_main.Event.private_message(event, proc)
@@ -823,26 +971,30 @@ def test_recruit_command_calculates_with_aliases_and_dedup():
     event = FakeEvent(message='/方舟 公招 高级资深 术师')
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
+    assert result.startswith('[OP:image,file=base64://')
     assert '【公招计算】标签：高级资深干员、术师干员' in result
-    assert '必出 6★ 干员' in result
-    assert '6★：' in result
+    _assert_reply_png(result)
 
     event = FakeEvent(message='/方舟 公开招募 资深 医疗 治疗')
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
-    assert '必出 5★ 或以上干员' in result
-    assert '5★：' in result
+    assert result.startswith('[OP:image,file=base64://')
+    assert '【公招计算】标签：资深干员、医疗干员、治疗' in result
+    _assert_reply_png(result)
 
     event = FakeEvent(message='/方舟 招募 近战 输出 群攻')
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
+    assert result.startswith('[OP:image,file=base64://')
     assert '【公招计算】标签：近战位、输出、群攻' in result
-    assert '可能星级：' in result
+    _assert_reply_png(result)
 
     event = FakeEvent(message='/方舟 公招 近战 近战位 输出 生存')
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
+    assert result.startswith('[OP:image,file=base64://')
     assert '【公招计算】标签：近战位、输出、生存' in result
+    _assert_reply_png(result)
 
 
 def test_sanity_reminder_and_management_commands():

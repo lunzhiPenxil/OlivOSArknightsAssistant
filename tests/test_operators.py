@@ -15,7 +15,7 @@ OPERATORS_FILE = REPO_ROOT / 'OlivOSArknightsAssistant' / 'data' / config.builti
 def test_builtin_operators_data_is_complete():
     payload = json.loads(OPERATORS_FILE.read_text(encoding='utf-8'))
     entries = payload['operators']
-    assert payload['version'] == 1
+    assert payload['version'] == 2
     # 数据由 CI 定期从上游重建，干员总数与公招池名单会随游戏更新变化
     assert len(entries) >= 400
     recruit_count = sum(1 for entry in entries.values() if entry['recruit'])
@@ -33,6 +33,8 @@ def test_builtin_operators_data_is_complete():
     assert amiya['skills'][0]['description']
     assert [entry['stage'] for entry in amiya['materials']['elite']] == [1, 2]
     assert amiya['materials']['skill_levels']
+    assert 'icon_id' in amiya['materials']['skill_levels'][0]
+    assert amiya['materials']['skill_levels'][0]['icon_id']
     assert len(amiya['skills'][0]['mastery']) == 3
     assert amiya['skills'][0]['mastery'][0]
 
@@ -69,7 +71,8 @@ def test_apply_operator_payload_and_metadata():
         assert operators.get_operators() == {'char_x': entry}
         assert operators.operator_data_generated_at() == 123
         info = operators.operator_data_info()
-        assert info == {'generated_at': 123, 'source': 'test-source', 'builtin': False}
+        assert info == {'generated_at': 123, 'source': 'test-source', 'version': 1, 'builtin': False}
+        assert operators.operator_data_version() == 1
 
         operators.apply_operator_payload({'generated_at': 'bad', 'operators': {'char_x': entry}})
         assert operators.operator_data_generated_at() == 0
@@ -87,6 +90,7 @@ def test_apply_operator_payload_and_metadata():
     finally:
         operators.load_builtin_operators()
     assert operators.operator_data_info()['builtin'] is True
+    assert operators.operator_data_version() == 2
     assert len(operators.get_operators()) >= 400
 
 

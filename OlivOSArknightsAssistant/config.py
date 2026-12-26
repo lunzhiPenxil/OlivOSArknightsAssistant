@@ -13,6 +13,8 @@ plugin_name = 'OlivOSArknightsAssistant'
 plugin_data_dir = os.path.join('plugin', 'data', plugin_name)
 global_config_file_name = 'global_config.json'
 avatar_folder_name = 'avatar'
+avatar_icon_folder_name = 'avatar_icon'
+material_icon_folder_name = 'material_icon'
 art_folder_name = 'art'
 builtin_pools_file_name = 'pools.json'
 builtin_operators_file_name = 'operators.json'
@@ -25,6 +27,8 @@ gacha_db_file_name = 'gacha.db'
 
 # 干员数据自动更新间隔（天）：超过该天数后启动/定时检查会联网重建 operators.json
 operators_auto_update_days = 7
+# 干员数据结构版本：低于该版本的数据会在启动/定时检查时自动重建（v2 起材料带 icon_id）
+operators_payload_version = 2
 
 # 每个用户在抽卡历史库中最多保留的记录条数（超出后删除最早记录）
 history_max_rows = 2000
@@ -36,7 +40,6 @@ output_mode_image_alias = {'图片', '图', 'image'}
 
 default_global_config = {
     'default_output_mode': output_mode_image,
-    'avatar_enable': True,
     # 在线更新指令默认关闭，仅能在 WebUI 设置中开启后显示于帮助并可执行
     'pool_update_command_enable': False,
     'operator_update_command_enable': False,
@@ -66,6 +69,14 @@ newbie_guard_draws = 10
 avatar_url_template = 'https://torappu.prts.wiki/assets/char_portrait/{char_id}_1.png'
 avatar_crop_box = (20, 0, 144, 360)
 avatar_request_timeout = (5, 15)
+
+# 干员方形头像来源（PRTS Wiki 官方头像，头部居中，180x180），用于对比表格等小尺寸头像
+avatar_icon_url_template = 'https://torappu.prts.wiki/assets/char_avatar/{char_id}.png'
+avatar_icon_request_timeout = (5, 15)
+
+# 材料图标来源（PRTS Wiki 物品图标，183x183 PNG）
+material_icon_url_template = 'https://torappu.prts.wiki/assets/item_icon/{icon_id}.png'
+material_icon_request_timeout = (5, 15)
 
 # 单抽立绘来源：PRTS Wiki 媒体文件「立绘_<干员名>_1.png」（精英 1 立绘）
 # {md5_first} 为文件名 MD5 的首字符，{md5_prefix} 为前两个字符，{file_name} 为 URL 编码后的文件名

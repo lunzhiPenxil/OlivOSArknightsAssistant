@@ -79,6 +79,57 @@ def test_render_guess_table_returns_none_without_font(monkeypatch):
     assert guess_table.render_guess_table(answer, guesses) is None
 
 
+def test_render_guess_table_embeds_avatar_thumbnail(monkeypatch, tmp_path):
+    if image.find_font_path() is None:
+        pytest.skip('当前环境没有中文字体，无法绘制对比表格')
+    calls = []
+    fake_avatar = Image.new('RGBA', (180, 180), (220, 30, 40, 255))
+
+    def fake_load_avatar_icon(char_id, avatar_dir, allow_download):
+        calls.append((char_id, avatar_dir, allow_download))
+        return fake_avatar
+
+    monkeypatch.setattr(image, 'load_avatar_icon', fake_load_avatar_icon)
+    answer = operators.find_operators('阿米娅')[0]
+    guessed = operators.find_operators('银灰')[0]
+    data = guess_table.render_guess_table(
+        answer,
+        [guessed],
+        avatar_icon_dir=str(tmp_path),
+    )
+    assert calls == [(guessed['char_id'], str(tmp_path), True)]
+    assert data and data.startswith(b'\x89PNG')
+    with Image.open(io.BytesIO(data)) as rendered:
+        pixels = list(rendered.convert('RGB').getdata())
+    assert any(red > 180 and green < 80 and blue < 90 for red, green, blue in pixels)
+
+
+def test_render_guess_table_avatar_missing_or_error_falls_back(monkeypatch, tmp_path):
+    if image.find_font_path() is None:
+        pytest.skip('当前环境没有中文字体，无法绘制对比表格')
+    answer = operators.find_operators('阿米娅')[0]
+    guessed = operators.find_operators('银灰')[0]
+    calls = []
+
+    def fake_load_avatar_icon(*args):
+        calls.append(args)
+        return None
+
+    monkeypatch.setattr(image, 'load_avatar_icon', fake_load_avatar_icon)
+    data = guess_table.render_guess_table(answer, [guessed], avatar_icon_dir=str(tmp_path))
+    assert data and data.startswith(b'\x89PNG')
+    assert len(calls) == 1
+
+    def raising_load_avatar_icon(*args):
+        raise RuntimeError('avatar broken')
+
+    monkeypatch.setattr(image, 'load_avatar_icon', raising_load_avatar_icon)
+    data = guess_table.render_guess_table(answer, [guessed], avatar_icon_dir=str(tmp_path))
+    assert data and data.startswith(b'\x89PNG')
+    data = guess_table.render_guess_table(answer, [guessed])
+    assert data and data.startswith(b'\x89PNG')
+
+
 def test_render_guess_table_handles_empty_and_sparse_rows():
     if image.find_font_path() is None:
         pytest.skip('当前环境没有中文字体，无法绘制对比表格')

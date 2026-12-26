@@ -71,6 +71,15 @@ def isolated_installation(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def card_avatar_loader_stub(monkeypatch):
+    """默认禁止卡片图片测试触发真实头像网络下载；相关测试可自行覆盖。"""
+    import OlivOSArknightsAssistant.card_image as card_image
+
+    monkeypatch.setattr(card_image, '_load_avatar_icon', lambda char_id, avatar_icon_dir: None)
+    monkeypatch.setattr(card_image, '_load_material_icon', lambda icon_id, material_icon_dir: None)
+
+
+@pytest.fixture(autouse=True)
 def background_update_stub(monkeypatch):
     """测试中默认不启动真实的后台更新线程；需要测试异步启动时使用返回的 original。"""
     import OlivOSArknightsAssistant.message as message

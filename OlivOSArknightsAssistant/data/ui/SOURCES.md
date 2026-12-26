@@ -9,6 +9,8 @@
 - 职业图标：`图标_职业_*_大图_白.png`，来自 [RF-Tar-Railt/arknights-toolkit](https://github.com/RF-Tar-Railt/arknights-toolkit)
 - 带文字职业图标：PRTS Wiki 媒体文件 `图标_职业_<职业>_带文字.png`
 - 干员半身像（`char_portrait`）运行期按需从 PRTS Wiki 下载并缓存：`https://torappu.prts.wiki/assets/char_portrait/{char_id}_1.png`
+- 干员方形头像（`char_avatar`，头部居中的 180x180 头像，用于猜干员对比表格缩略图）运行期按需从 PRTS Wiki 下载并缓存：`https://torappu.prts.wiki/assets/char_avatar/{char_id}.png`
+- 材料图标（`item_icon`，183x183 PNG，用于培养材料卡片）运行期按需从 PRTS Wiki 下载并缓存：`https://torappu.prts.wiki/assets/item_icon/{icon_id}.png`
 - 单抽精英 1 立绘运行期按需从 PRTS Wiki 媒体库下载并缓存：`立绘_<干员名>_1.png`（缓存到 `plugin/data/<namespace>/art/<char_id>.png`）
 - 干员英文名与阵营：PRTS Wiki `cargoquery`（`chara.en` / `chara.logo`）
 

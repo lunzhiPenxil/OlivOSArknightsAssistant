@@ -274,7 +274,6 @@ def build_state(Proc) -> dict:
     global_config = storage.load_global_config()
     settings = {
         'default_output_mode': global_config.get('default_output_mode', config.output_mode_image),
-        'avatar_enable': bool(global_config.get('avatar_enable', True)),
         'pool_update_command_enable': bool(global_config.get('pool_update_command_enable', False)),
         'operator_update_command_enable': bool(global_config.get('operator_update_command_enable', False)),
     }
@@ -297,17 +296,13 @@ def save_settings(payload) -> dict:
     if not isinstance(payload, dict):
         return {'ok': False, 'error': '设置数据格式不正确'}
     mode = payload.get('default_output_mode')
-    avatar_enable = payload.get('avatar_enable')
     if mode not in (config.output_mode_image, config.output_mode_text):
         return {'ok': False, 'error': '默认输出模式无效'}
-    if not isinstance(avatar_enable, bool):
-        return {'ok': False, 'error': '头像开关必须为布尔值'}
     for bool_key in ('pool_update_command_enable', 'operator_update_command_enable'):
         if bool_key in payload and not isinstance(payload[bool_key], bool):
             return {'ok': False, 'error': '更新指令开关必须为布尔值'}
     global_config = storage.load_global_config()
     global_config['default_output_mode'] = mode
-    global_config['avatar_enable'] = avatar_enable
     for bool_key in ('pool_update_command_enable', 'operator_update_command_enable'):
         if bool_key in payload:
             global_config[bool_key] = payload[bool_key]

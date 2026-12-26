@@ -19,17 +19,19 @@ def test_ensure_global_config_creates_default_file():
     with open(config_path, encoding='utf-8') as file_object:
         assert json.load(file_object) == config.default_global_config
     assert os.path.isdir(storage.get_avatar_dir())
+    assert os.path.isdir(storage.get_avatar_icon_dir())
+    assert os.path.isdir(storage.get_material_icon_dir())
     assert os.path.isdir(storage.get_art_dir())
 
 
 def test_load_global_config_falls_back_to_default():
+    assert 'avatar_enable' not in config.default_global_config
     assert storage.load_global_config() == config.default_global_config
 
 
 def test_save_and_load_global_config_round_trip():
     custom = {
         'default_output_mode': 'text',
-        'avatar_enable': False,
         'pool_update_command_enable': True,
         'operator_update_command_enable': True,
     }

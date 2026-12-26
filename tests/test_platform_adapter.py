@@ -495,6 +495,26 @@ def test_reply_message_interactive_and_fallback(monkeypatch):
     assert broken_event.replies == ['异常回退']
 
 
+def test_qq_guess_text_mode_omits_table_image(monkeypatch):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+    amiya = operators.find_operators('阿米娅')[0]
+    monkeypatch.setattr(guess, 'choose_operator', lambda rng=None: amiya)
+    start_event = _make_event('qqGuildv2_link', message='/方舟 猜干员', extend={'flag_from_qq': True})
+    plugin_main.Event.group_message(start_event, proc)
+    assert start_event.replies == []
+
+    storage.save_global_config({'default_output_mode': 'text'})
+    wrong_event = _make_event('qqGuildv2_link', message='/方舟 猜干员 银灰', extend={'flag_from_qq': True})
+    plugin_main.Event.group_message(wrong_event, proc)
+    assert wrong_event.replies == []
+    wrong_call = wrong_event.indeAPI.calls[0]
+    assert wrong_call[0] == 'markdown'
+    assert '不是【银灰】' in wrong_call[1]['markdown']['content']
+    assert '{{result}}' not in wrong_call[1]['markdown']['content']
+    assert 'local_images' not in wrong_call[1]
+
+
 def test_qq_draw_and_guess_use_interactive_messages(monkeypatch):
     proc = FakeProc()
     plugin_main.Event.init(FakeEvent(), proc)

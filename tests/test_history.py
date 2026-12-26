@@ -21,6 +21,7 @@ def test_record_and_query_round_trip():
     assert [record['name'] for record in records] == [three.name, six.name]
     assert records[1]['is_up'] is True
     assert records[1]['rarity'] == 6
+    assert records[1]['char_id'] == six.char_id
     assert records[0]['pool_name'] == pool.name
 
     stats = history.get_stats('qq:100')

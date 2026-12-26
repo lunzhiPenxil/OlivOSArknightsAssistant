@@ -105,7 +105,7 @@ def get_recent(user_key: str, limit: int = 10) -> list[dict] | None:
             connection = _open()
             try:
                 rows = connection.execute(
-                    'SELECT ts, pool_id, pool_name, name, rarity, is_up '
+                    'SELECT ts, pool_id, pool_name, char_id, name, rarity, is_up '
                     'FROM draws WHERE user_key = ? ORDER BY id DESC LIMIT ?',
                     (user_key, limit),
                 ).fetchall()
@@ -119,9 +119,10 @@ def get_recent(user_key: str, limit: int = 10) -> list[dict] | None:
             'ts': row[0],
             'pool_id': row[1],
             'pool_name': row[2],
-            'name': row[3],
-            'rarity': row[4],
-            'is_up': bool(row[5]),
+            'char_id': row[3],
+            'name': row[4],
+            'rarity': row[5],
+            'is_up': bool(row[6]),
         }
         for row in rows
     ]

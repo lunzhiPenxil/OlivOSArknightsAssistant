@@ -88,19 +88,20 @@ def test_normalize_state():
 
 def test_initial_hint_and_hint_list():
     amiya = operators.find_operators('阿米娅')[0]
-    assert guess.format_initial_hint(amiya) == '提示：★★★★★ 术师·中坚术师'
+    assert guess.format_initial_hint(amiya) == '提示：★★★★★ 分支：中坚术师'
     hints = guess.hint_list(amiya)
     assert len(hints) == 3
-    assert '子职业：中坚术师' in hints[0]
+    assert '分支：中坚术师' in hints[0]
+    assert '子职业' not in hints[0]
     assert '阵营：罗德岛' in hints[0]
     assert '位置：远程位' in hints[0]
     assert hints[1].startswith('特性：')
     assert hints[2] == '名称：阿○○（3 个字）'
 
     sparse = {'name': '', 'rarity': 3, 'profession': '近卫', 'trait': '甲' * 80}
-    assert guess.format_initial_hint(sparse) == '提示：★★★ 近卫'
+    assert guess.format_initial_hint(sparse) == '提示：★★★'
     sparse_hints = guess.hint_list(sparse)
-    assert '子职业：未知' in sparse_hints[0]
+    assert '分支：未知' in sparse_hints[0]
     assert sparse_hints[1].endswith('…')
     assert sparse_hints[2] == '名称：？？（0 个字）'
 
@@ -134,6 +135,7 @@ def test_compare_guess_directions_and_matches():
         'name': '阿米娅',
         'rarity': 5,
         'profession': '术师',
+        'sub_profession': '中坚术师',
         'position': '远程位',
         'camp': '罗德岛',
         'stats': {'atk': 600, 'hp': 1480},
@@ -143,6 +145,7 @@ def test_compare_guess_directions_and_matches():
         'name': '银灰',
         'rarity': 6,
         'profession': '近卫',
+        'sub_profession': '领主',
         'position': '近战位',
         'camp': '喀兰贸易',
         'stats': {'atk': 800, 'hp': 2000},
@@ -152,7 +155,8 @@ def test_compare_guess_directions_and_matches():
     assert '答案星级更低' in text
     assert '答案伤害更低' in text
     assert '答案血量更低' in text
-    assert '职业不同' in text
+    assert '分支不同' in text
+    assert '职业' not in text
     assert '位置不同' in text
     assert '阵营不同' in text
 
@@ -160,6 +164,7 @@ def test_compare_guess_directions_and_matches():
         'name': '米格鲁',
         'rarity': 3,
         'profession': '重装',
+        'sub_profession': '中坚术师',
         'position': '近战位',
         'camp': '罗德岛',
         'stats': {'atk': 400, 'hp': 1000},
@@ -168,12 +173,14 @@ def test_compare_guess_directions_and_matches():
     assert '答案星级更高' in text
     assert '答案伤害更高' in text
     assert '答案血量更高' in text
+    assert '分支相同' in text
     assert '阵营相同' in text
 
     same = {
         'name': '艾雅法拉',
         'rarity': 5,
         'profession': '术师',
+        'sub_profession': '中坚术师',
         'position': '远程位',
         'camp': '罗德岛',
         'stats': {'atk': 600, 'hp': 1480},
@@ -182,15 +189,23 @@ def test_compare_guess_directions_and_matches():
     assert '星级相同' in text
     assert '伤害相同' in text
     assert '血量相同' in text
-    assert '职业相同' in text
+    assert '分支相同' in text
     assert '位置相同' in text
     assert '阵营相同' in text
 
-    sparse = {'char_id': 'char_x', 'rarity': 5, 'profession': '术师', 'stats': {'atk': 600, 'hp': 1480}}
+    sparse = {
+        'char_id': 'char_x',
+        'rarity': 5,
+        'profession': '术师',
+        'sub_profession': '中坚术师',
+        'stats': {'atk': 600, 'hp': 1480},
+    }
     text = guess.compare_guess(answer, sparse)
-    assert text.startswith('不是【char_x】：星级相同，伤害相同，血量相同，职业相同')
+    assert text.startswith('不是【char_x】：星级相同，伤害相同，血量相同，分支相同')
     assert '答案伤害更高' in guess.compare_guess(answer, {'stats': {'atk': 'bad'}})
     assert '答案血量更低' in guess.compare_guess(answer, {'stats': {'hp': 9999}})
 
     unnamed = {'rarity': 5, 'profession': '近卫'}
-    assert guess.compare_guess(answer, unnamed).startswith('不是【未知】：')
+    unnamed_text = guess.compare_guess(answer, unnamed)
+    assert unnamed_text.startswith('不是【未知】：')
+    assert '分支' not in unnamed_text

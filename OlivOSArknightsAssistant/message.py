@@ -991,10 +991,9 @@ def check_reminders(Proc) -> int:
 
 def _format_operator_brief(operator: dict) -> str:
     stars = '★' * int(operator.get('rarity') or 0)
-    profession = str(operator.get('profession') or '')
-    sub_profession = str(operator.get('sub_profession') or '')
-    profession_text = f'{profession}·{sub_profession}' if sub_profession else profession
-    return f'【{operator.get("name", "")}】{stars} {profession_text}'
+    branch = str(operator.get('sub_profession') or '').strip()
+    suffix = f' 分支：{branch}' if branch else ''
+    return f'【{operator.get("name", "")}】{stars}{suffix}'
 
 
 def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:

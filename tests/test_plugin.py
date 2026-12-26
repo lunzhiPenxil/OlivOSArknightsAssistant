@@ -1072,8 +1072,8 @@ def test_guess_operator_game_flow(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员')
     plugin_main.Event.private_message(event, proc)
     started = event.replies[-1]
-    assert '已开始猜干员！提示：★★★★★' in started
-    assert '术师' in started
+    assert '已开始猜干员！提示：★★★★★ 分支：中坚术师' in started
+    assert '职业' not in started
     assert '发送 /方舟 猜干员 <干员名> 作答' in started
     state, error = storage.load_guess_state(proc, event)
     assert error is None
@@ -1085,7 +1085,8 @@ def test_guess_operator_game_flow(monkeypatch):
     plugin_main.Event.private_message(event, proc)
     wrong_known = event.replies[-1]
     assert '不是【银灰】：答案星级更低' in wrong_known
-    assert '职业不同' in wrong_known
+    assert '分支不同' in wrong_known
+    assert '职业' not in wrong_known
     assert '已猜 1 次' in wrong_known
 
     event = FakeEvent(message='/方舟 猜干员 不存在的人')
@@ -1100,7 +1101,7 @@ def test_guess_operator_game_flow(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
-    assert '提示 1/3：子职业：中坚术师' in event.replies[-1]
+    assert '提示 1/3：分支：中坚术师' in event.replies[-1]
     assert '阵营：罗德岛' in event.replies[-1]
 
     event = FakeEvent(message='/方舟 猜干员 hint')
@@ -1118,7 +1119,7 @@ def test_guess_operator_game_flow(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员 Amiya')
     plugin_main.Event.private_message(event, proc)
     assert event.replies[-1].startswith('[OP:image,file=base64://')
-    assert '猜对了！答案就是 【阿米娅】' in event.replies[-1]
+    assert '猜对了！答案就是 【阿米娅】★★★★★ 分支：中坚术师' in event.replies[-1]
     assert '共猜了 2 次。' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
 
@@ -1363,7 +1364,7 @@ def test_guess_operator_group_shared_and_isolated(monkeypatch):
 
     plugin_main.Event.group_message(group_event, proc)
     started = group_event.replies[-1]
-    assert '已开始猜干员！提示：★★★★★' in started
+    assert '已开始猜干员！提示：★★★★★ 分支：中坚术师' in started
     assert '本局由群内成员共同参与' in started
 
     # 模拟插件重载：新进程对象仍应从 SQLite 读取到群进度

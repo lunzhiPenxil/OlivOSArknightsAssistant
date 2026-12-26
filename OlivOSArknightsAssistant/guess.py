@@ -73,12 +73,12 @@ def _short(text, limit: int) -> str:
 
 
 def format_initial_hint(operator: dict) -> str:
-    """开局提示：星级 + 职业（含子职业）。"""
+    """开局提示：星级 + 分支（子职业）。"""
     stars = '★' * int(operator.get('rarity') or 0)
-    profession = str(operator.get('profession') or '')
-    sub_profession = str(operator.get('sub_profession') or '')
-    profession_text = f'{profession}·{sub_profession}' if sub_profession else profession
-    return f'提示：{stars} {profession_text}'
+    branch = str(operator.get('sub_profession') or '').strip()
+    if branch:
+        return f'提示：{stars} 分支：{branch}'
+    return f'提示：{stars}'
 
 
 def hint_list(operator: dict) -> list[str]:
@@ -90,7 +90,7 @@ def hint_list(operator: dict) -> list[str]:
     name = str(operator.get('name') or '')
     masked = name[0] + '○' * (len(name) - 1) if name else '？？'
     return [
-        f'子职业：{sub_profession} · 阵营：{camp} · 位置：{position}',
+        f'分支：{sub_profession} · 阵营：{camp} · 位置：{position}',
         f'特性：{trait}',
         f'名称：{masked}（{len(name)} 个字）',
     ]
@@ -136,7 +136,7 @@ def _stat_value(operator: dict, key: str) -> int:
 
 
 def compare_guess(answer: dict, guessed: dict) -> str:
-    """比较错误猜测与答案的星级、伤害、血量、职业、位置与阵营。"""
+    """比较错误猜测与答案的星级、伤害、血量、分支、位置与阵营。"""
     bits = []
     if int(guessed.get('rarity') or 0) > int(answer.get('rarity') or 0):
         bits.append('答案星级更低')
@@ -160,10 +160,8 @@ def compare_guess(answer: dict, guessed: dict) -> str:
         bits.append('答案血量更高')
     else:
         bits.append('血量相同')
-    if guessed.get('profession') == answer.get('profession'):
-        bits.append('职业相同')
-    else:
-        bits.append('职业不同')
+    if guessed.get('sub_profession') and answer.get('sub_profession'):
+        bits.append('分支相同' if guessed.get('sub_profession') == answer.get('sub_profession') else '分支不同')
     if guessed.get('position') and answer.get('position'):
         bits.append('位置相同' if guessed.get('position') == answer.get('position') else '位置不同')
     if guessed.get('camp') and answer.get('camp'):

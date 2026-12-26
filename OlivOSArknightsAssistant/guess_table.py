@@ -6,8 +6,8 @@ from PIL import Image, ImageDraw
 
 from . import image
 
-_HEADERS = ('猜测', '星级', '伤害', '血量', '职业', '子职业', '阵营', '位置', '公招')
-_COLUMN_WIDTHS = (130, 90, 105, 105, 85, 120, 125, 85, 85)
+_HEADERS = ('猜测', '星级', '伤害', '血量', '分支', '阵营', '位置')
+_COLUMN_WIDTHS = (130, 90, 105, 105, 120, 125, 85)
 _GAP = 6
 _PADDING_X = 10
 _PADDING_Y = 8
@@ -91,11 +91,9 @@ def _cell_values(answer: dict, guessed: dict) -> list[dict]:
         answer_text = str(answer_value or '').strip()
         return guessed_text == answer_text
 
-    profession = str(guessed.get('profession') or '-')
     sub_profession = str(guessed.get('sub_profession') or '-')
     camp = str(guessed.get('camp') or '-')
     position = str(guessed.get('position') or '-')
-    recruit = '可出' if guessed.get('recruit') else '不可出'
     return [
         {
             'text': str(guessed.get('name') or guessed.get('char_id') or '未知'),
@@ -105,17 +103,12 @@ def _cell_values(answer: dict, guessed: dict) -> list[dict]:
         {'text': rarity_text, 'matched': rarity_match},
         _numeric_cell(_stat_int(guessed, 'atk'), _stat_int(answer, 'atk')),
         _numeric_cell(_stat_int(guessed, 'hp'), _stat_int(answer, 'hp')),
-        {'text': profession, 'matched': match_pair(guessed.get('profession'), answer.get('profession'))},
         {
             'text': sub_profession,
             'matched': match_pair(guessed.get('sub_profession'), answer.get('sub_profession')),
         },
         {'text': camp, 'matched': match_pair(guessed.get('camp'), answer.get('camp'))},
         {'text': position, 'matched': match_pair(guessed.get('position'), answer.get('position'))},
-        {
-            'text': recruit,
-            'matched': bool(guessed.get('recruit')) == bool(answer.get('recruit')),
-        },
     ]
 
 

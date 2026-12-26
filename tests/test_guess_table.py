@@ -53,18 +53,22 @@ def test_cell_values_include_damage_and_hp_arrows():
     }
     cells = guess_table._cell_values(answer, guessed)
     assert len(cells) == len(guess_table._HEADERS)
+    assert guess_table._HEADERS == ('猜测', '星级', '伤害', '血量', '分支', '阵营', '位置')
     assert guess_table._HEADERS[2:4] == ('伤害', '血量')
     assert cells[1]['matched'] is False
     assert '↑' in cells[1]['text']
     assert cells[2] == {'text': '500 ↑', 'matched': False}
     assert cells[3] == {'text': '2000 ↓', 'matched': False}
-    assert cells[8]['text'] == '不可出'
+    assert cells[4] == {'text': '领主', 'matched': False}
+    assert cells[5] == {'text': '炎', 'matched': False}
+    assert cells[6] == {'text': '近战位', 'matched': False}
 
-    equal = dict(guessed, rarity=5, stats={'atk': 600, 'hp': 1480})
+    equal = dict(guessed, rarity=5, sub_profession='中坚术师', stats={'atk': 600, 'hp': 1480})
     equal_cells = guess_table._cell_values(answer, equal)
     assert equal_cells[1] == {'text': '5★', 'matched': True}
     assert equal_cells[2] == {'text': '600', 'matched': True}
     assert equal_cells[3] == {'text': '1480', 'matched': True}
+    assert equal_cells[4] == {'text': '中坚术师', 'matched': True}
     assert guess_table._numeric_cell(900, 600) == {'text': '900 ↓', 'matched': False}
 
 

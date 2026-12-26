@@ -169,6 +169,9 @@ def test_settings_page_removes_avatar_switch_and_old_image_label():
     assert 'avatar-enable' not in html
     assert '图片模式（原版寻访结果图）' not in html
     assert '<option value="image">图片模式</option>' in html
+    assert '<details open>' not in html
+    assert html.count('<summary>头像缓存</summary>') == 1
+    assert html.count('<summary>单抽立绘缓存</summary>') == 1
 
 
 def test_browse_targets(monkeypatch):

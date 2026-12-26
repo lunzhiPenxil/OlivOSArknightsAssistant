@@ -15,6 +15,7 @@ global_config_file_name = 'global_config.json'
 avatar_folder_name = 'avatar'
 art_folder_name = 'art'
 builtin_pools_file_name = 'pools.json'
+builtin_operators_file_name = 'operators.json'
 user_pools_file_name = 'pools.json'
 history_db_file_name = 'history.db'
 

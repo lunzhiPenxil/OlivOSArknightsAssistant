@@ -1,6 +1,6 @@
 # OlivOSArknightsAssistant
 
-OlivOS 平台上的明日方舟助手机器人插件。当前已完成二期「卡池与记录」：多卡池切换与在线更新、抽卡记录/统计/Box，以及一期的模拟抽卡（单抽/十连、图片/文字模式）。
+OlivOS 平台上的明日方舟助手机器人插件。当前已完成三期「干员与公招」：干员档案/培养材料查询与公招标签计算器，二期「卡池与记录」：多卡池切换与在线更新、抽卡记录/统计/Box，以及一期的模拟抽卡（单抽/十连、图片/文字模式）。
 
 ## 功能
 
@@ -14,6 +14,9 @@ OlivOS 平台上的明日方舟助手机器人插件。当前已完成二期「�
 | `/方舟 记录 [条数]` | 查看最近抽卡记录（默认 10 条，1~30） |
 | `/方舟 统计` | 查看寻访统计（各星级数量/占比、UP 数、平均 6★ 间隔） |
 | `/方舟 box` | 查看已获得的干员（按稀有度去重，含获得次数） |
+| `/方舟 干员 <名称>` | 查询干员档案：特性、满级属性、天赋、技能（支持中文名/英文名/干员 ID/子串） |
+| `/方舟 材料 <名称>` | 查询干员培养材料：精英化、技能 1→7 级、技能专精消耗（别名：培养、养成） |
+| `/方舟 公招 <标签...>` | 公开招募标签组合计算（1~3 个标签；支持简称如 近战/术师/资深） |
 | `/方舟 状态` | 查看当前卡池、默认输出模式与保底进度 |
 | `/方舟 帮助` | 查看指令与当前卡池 UP 信息 |
 
@@ -74,6 +77,17 @@ python scripts/build_pool.py
 
 数据来源：PRTS `weedy.prts.wiki/gacha_table.json`、`Kengxxiao/ArknightsGameData` 的 `gacha_table.json`（jsDelivr 镜像，失败时回退 gh-proxy）、PRTS Wiki `cargoquery` 接口（干员中文/英文名、职业、阵营）。
 
+## 内置干员与公招数据
+
+内置干员档案位于 `OlivOSArknightsAssistant/data/operators.json`（471 名干员，其中公开招募池 163 名），包含基础信息、特性、满级属性、天赋、7 级技能、培养材料（精英化/技能升级/专精）与公招标记，离线可用。
+如需更新到最新版本，运行：
+
+```bash
+python scripts/build_operators.py
+```
+
+数据来源：`Kengxxiao/ArknightsGameData` 的 `character_table.json`、`skill_table.json`、`gacha_table.json`（公招名单）、`item_table.json`（材料名称）（jsDelivr 镜像，失败时回退 gh-proxy），以及 PRTS Wiki `cargoquery` 接口（英文名、子职业、阵营）。
+
 ## 安装 / 部署
 
 - 源码模式：把 `OlivOSArknightsAssistant/` 放入 OlivOS 的 `plugin/app/` 目录后重载插件。
@@ -102,8 +116,8 @@ python -m ruff check .
 
 ## 计划
 
-- 三期：干员档案/技能/材料查询、公招标签计算器
-- 四期：合成玉/理智计算、理智/签到提醒、猜干员小游戏
+- 三期（已完成）：干员档案/技能/材料查询、公招标签计算器
+- 四期（进行中）：合成玉/理智计算、理智/签到提醒、猜干员小游戏
 
 ## 许可证
 

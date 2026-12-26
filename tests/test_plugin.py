@@ -502,3 +502,104 @@ def test_scheduled_tasks_declared_when_schedule_api_available():
         pytest.skip('当前测试环境的 OlivOS 核心不含 scheduleAPI')
     assert callable(getattr(plugin_main.Event, 'daily_pool_update', None))
     assert callable(getattr(plugin_main.Event, 'pool_auto_check', None))
+
+
+def test_operator_command_profile_usage_and_not_found():
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 干员')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 干员 <名称>' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 干员 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    profile = event.replies[-1]
+    assert profile.startswith('【阿米娅】★★★★★ 术师')
+    assert '天赋：' in profile
+    assert '技能：' in profile
+
+    event = FakeEvent(message='/方舟 干员 绝对不存在的干员')
+    plugin_main.Event.private_message(event, proc)
+    assert '没有找到干员：绝对不存在的干员' in event.replies[-1]
+
+
+def test_operator_command_alias_and_multiple_matches():
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 干员查询 凯尔')
+    plugin_main.Event.private_message(event, proc)
+    multi_text = event.replies[-1]
+    assert '匹配到' in multi_text
+    assert '凯尔希' in multi_text
+
+    event = FakeEvent(message='/方舟 干员 a')
+    plugin_main.Event.private_message(event, proc)
+    many_text = event.replies[-1]
+    assert '匹配到' in many_text
+    assert '…… 共' in many_text
+
+
+def test_materials_command_usage_profile_and_not_found():
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 材料')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 材料 <名称>' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 培养 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    materials = event.replies[-1]
+    assert materials.startswith('【阿米娅 · 培养材料】')
+    assert '精英一：' in materials
+    assert '技能 1→7 级：' in materials
+    assert '专精一：' in materials
+
+    event = FakeEvent(message='/方舟 养成 绝对不存在的干员')
+    plugin_main.Event.private_message(event, proc)
+    assert '没有找到干员：绝对不存在的干员' in event.replies[-1]
+
+
+def test_recruit_command_usage_unknown_and_limit():
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 公招')
+    plugin_main.Event.private_message(event, proc)
+    usage = event.replies[-1]
+    assert '用法：/方舟 公招' in usage
+    assert '可用标签：' in usage
+
+    event = FakeEvent(message='/方舟 公招 不存在的标签 输出')
+    plugin_main.Event.private_message(event, proc)
+    unknown = event.replies[-1]
+    assert '未知标签：不存在的标签' in unknown
+    assert '可用标签：' in unknown
+
+    event = FakeEvent(message='/方舟 公招 近战位 远程位 输出 生存')
+    plugin_main.Event.private_message(event, proc)
+    assert '最多同时选择 3 个标签' in event.replies[-1]
+
+
+def test_recruit_command_calculates_with_aliases_and_dedup():
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 公招 高级资深 术师')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '【公招计算】标签：高级资深干员、术师干员' in result
+    assert '必出 6★ 干员' in result
+    assert '伊芙利特' in result
+
+    event = FakeEvent(message='/方舟 公开招募 资深 医疗 治疗')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '必出 5★ 或以上干员' in result
+    assert '白面鸮' in result
+
+    event = FakeEvent(message='/方舟 招募 近战 输出 群攻')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '断崖' in result
+
+    event = FakeEvent(message='/方舟 公招 近战 近战位 输出 生存')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '【公招计算】标签：近战位、输出、生存' in result

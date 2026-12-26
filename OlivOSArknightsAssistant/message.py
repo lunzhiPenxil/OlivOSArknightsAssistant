@@ -10,6 +10,9 @@
 - /方舟 记录 [条数]             查看最近抽卡记录
 - /方舟 统计                    查看寻访统计
 - /方舟 box                     查看已获得的干员
+- /方舟 干员 <名称>             查询干员档案（属性/天赋/技能）
+- /方舟 材料 <名称>             查询干员培养材料（精英化/技能/专精）
+- /方舟 公招 <标签...>          公开招募标签组合计算
 - /方舟 状态
 - /方舟 帮助
 
@@ -21,7 +24,7 @@ import base64
 import os
 import time
 
-from . import config, gacha, history, image, pools_update, storage, utils
+from . import config, gacha, history, image, operators, pools_update, storage, utils
 
 
 def handle_init(plugin_event, Proc) -> None:
@@ -119,6 +122,9 @@ def build_help_text(pool: gacha.Pool) -> str:
         '/方舟 记录 [条数] — 查看最近抽卡记录',
         '/方舟 统计 — 查看寻访统计',
         '/方舟 box — 查看已获得的干员',
+        '/方舟 干员 <名称> — 查询干员档案（属性/天赋/技能）',
+        '/方舟 材料 <名称> — 查询干员培养材料（精英化/技能/专精）',
+        '/方舟 公招 <标签...> — 公开招募标签组合计算',
         '/方舟 状态 — 查看当前卡池与保底进度',
         '/方舟 帮助 — 显示本帮助',
         f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
@@ -456,6 +462,75 @@ def handle_box(plugin_event, Proc) -> None:
     utils.reply_message(plugin_event, '\n'.join(lines))
 
 
+def _resolve_operator(plugin_event, argument: str, usage_text: str) -> dict | None:
+    """按名称查找唯一干员；无参数 / 未找到 / 多个匹配时直接回复并返回 None。"""
+    query = utils.safe_str(argument).strip()
+    if not query:
+        utils.reply_message(plugin_event, usage_text)
+        return None
+    matches = operators.find_operators(query)
+    if not matches:
+        utils.reply_message(plugin_event, f'没有找到干员：{query}\n请尝试完整名称、英文名或干员 ID')
+        return None
+    if len(matches) > 1:
+        lines = [f'匹配到 {len(matches)} 名干员，请使用更完整的名称：']
+        for index, operator in enumerate(matches[:8], start=1):
+            sub = operator.get('sub_profession') or ''
+            profession = str(operator.get('profession') or '') + (f'·{sub}' if sub else '')
+            lines.append(f'{index}. {operator["name"]}（{operator.get("rarity", 0)}★ {profession}）')
+        if len(matches) > 8:
+            lines.append(f'…… 共 {len(matches)} 名')
+        utils.reply_message(plugin_event, '\n'.join(lines))
+        return None
+    return matches[0]
+
+
+def handle_operator(plugin_event, Proc, argument: str) -> None:
+    """按名称查询干员档案：基础信息、特性、满级属性、天赋与技能。"""
+    operator = _resolve_operator(plugin_event, argument, '用法：/方舟 干员 <名称>\n例如：/方舟 干员 阿米娅')
+    if operator is not None:
+        utils.reply_message(plugin_event, operators.format_operator(operator))
+
+
+def handle_materials(plugin_event, Proc, argument: str) -> None:
+    """按名称查询干员培养材料：精英化、技能升级与专精消耗。"""
+    operator = _resolve_operator(plugin_event, argument, '用法：/方舟 材料 <名称>\n例如：/方舟 材料 阿米娅')
+    if operator is not None:
+        utils.reply_message(plugin_event, operators.format_materials(operator))
+
+
+def handle_recruit(plugin_event, Proc, argument: str) -> None:
+    """公开招募标签组合计算：给定 1~3 个标签，输出可能出现的干员与星级。"""
+    raw_tags = operators.split_tags(argument)
+    if not raw_tags:
+        utils.reply_message(
+            plugin_event,
+            '用法：/方舟 公招 <标签1> <标签2> ...（最多 3 个标签）\n'
+            '例如：/方舟 公招 高级资深干员 术师干员\n'
+            '可用标签：' + '、'.join(operators.valid_tags()),
+        )
+        return
+    tags: list[str] = []
+    unknown: list[str] = []
+    for raw_tag in raw_tags:
+        normalized = operators.normalize_tag(raw_tag)
+        if normalized is None:
+            unknown.append(raw_tag)
+        elif normalized not in tags:
+            tags.append(normalized)
+    if unknown:
+        utils.reply_message(
+            plugin_event,
+            f'未知标签：{"、".join(unknown)}\n可用标签：' + '、'.join(operators.valid_tags()),
+        )
+        return
+    if len(tags) > 3:
+        utils.reply_message(plugin_event, '公招最多同时选择 3 个标签，请减少后重试')
+        return
+    result = operators.calculate_recruit(tags)
+    utils.reply_message(plugin_event, operators.format_recruit_result(result))
+
+
 def dispatch_message(plugin_event, Proc) -> None:
     """解析消息并分派到对应子命令；无关消息静默返回。"""
     original_text = utils.get_message_text_from_event(plugin_event)
@@ -492,8 +567,17 @@ def dispatch_message(plugin_event, Proc) -> None:
     if subcommand in ('统计', 'stats'):
         handle_stats(plugin_event, Proc)
         return
-    if subcommand.casefold() in ('box', '干员'):
+    if subcommand.casefold() in ('box',):
         handle_box(plugin_event, Proc)
+        return
+    if subcommand in ('干员', '干员查询'):
+        handle_operator(plugin_event, Proc, argument)
+        return
+    if subcommand in ('材料', '培养', '养成'):
+        handle_materials(plugin_event, Proc, argument)
+        return
+    if subcommand in ('公招', '招募', '公开招募'):
+        handle_recruit(plugin_event, Proc, argument)
         return
     if subcommand in ('帮助', 'help'):
         handle_help(plugin_event, Proc)

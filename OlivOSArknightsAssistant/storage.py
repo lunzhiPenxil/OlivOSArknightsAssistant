@@ -46,6 +46,11 @@ def get_history_db_path() -> str:
     return os.path.join(config.plugin_data_dir, config.history_db_file_name)
 
 
+def get_reminder_db_path() -> str:
+    """提醒 SQLite 数据库路径。"""
+    return os.path.join(config.plugin_data_dir, config.reminder_db_file_name)
+
+
 def ensure_data_dir() -> None:
     """初始化数据目录（包含头像与立绘缓存目录）。"""
     try:
@@ -140,4 +145,77 @@ def save_user_state(Proc, plugin_event, state: dict) -> bool:
         return True
     except Exception as exception_object:
         utils.error_log(Proc, f'保存保底状态失败：{exception_object!r}')
+        return False
+
+
+def load_guess_state(Proc, plugin_event) -> tuple[dict | None, str | None]:
+    """读取用户进行中的猜干员会话，返回 (state, 错误提示或 None)。"""
+    platform = utils.get_platform_from_event(plugin_event)
+    user_id = utils.get_sender_id_from_event(plugin_event)
+    if not user_id:
+        return None, '无法获取发送者 ID'
+    database = getattr(Proc, 'database', None) if Proc is not None else None
+    if database is None:
+        return None, '用户配置数据库不可用'
+    try:
+        raw = database.get_user_config(
+            config.plugin_name,
+            config.guess_state_config_key,
+            platform,
+            user_id,
+            default_value=None,
+            pkl=True,
+        )
+    except Exception as exception_object:
+        error_text = f'读取猜干员进度失败：{exception_object!r}'
+        utils.error_log(Proc, error_text)
+        return None, error_text
+    return (raw if isinstance(raw, dict) else None), None
+
+
+def save_guess_state(Proc, plugin_event, state: dict) -> bool:
+    """保存猜干员会话，返回是否写入成功。"""
+    platform = utils.get_platform_from_event(plugin_event)
+    user_id = utils.get_sender_id_from_event(plugin_event)
+    if not user_id:
+        return False
+    database = getattr(Proc, 'database', None) if Proc is not None else None
+    if database is None:
+        return False
+    try:
+        database.set_user_config(
+            config.plugin_name,
+            config.guess_state_config_key,
+            state,
+            platform,
+            user_id,
+            pkl=True,
+        )
+        return True
+    except Exception as exception_object:
+        utils.error_log(Proc, f'保存猜干员进度失败：{exception_object!r}')
+        return False
+
+
+def clear_guess_state(Proc, plugin_event) -> bool:
+    """清除猜干员会话。"""
+    platform = utils.get_platform_from_event(plugin_event)
+    user_id = utils.get_sender_id_from_event(plugin_event)
+    if not user_id:
+        return False
+    database = getattr(Proc, 'database', None) if Proc is not None else None
+    if database is None:
+        return False
+    try:
+        database.set_user_config(
+            config.plugin_name,
+            config.guess_state_config_key,
+            None,
+            platform,
+            user_id,
+            pkl=True,
+        )
+        return True
+    except Exception as exception_object:
+        utils.error_log(Proc, f'清除猜干员进度失败：{exception_object!r}')
         return False

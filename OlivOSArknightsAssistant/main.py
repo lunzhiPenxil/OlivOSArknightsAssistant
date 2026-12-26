@@ -49,3 +49,9 @@ class Event:
         def pool_auto_check(Proc):
             """启动后立即检查一次，之后每小时检查：当前卡池全部过期时自动更新。"""
             message.check_and_update_pools(Proc)
+
+        @staticmethod
+        @scheduleAPI.interval(id='reminder_tick', minutes=1, run_on_start=True)
+        def reminder_tick(Proc):
+            """启动后立即检查一次，之后每分钟发送到期的理智/签到提醒。"""
+            message.check_reminders(Proc)

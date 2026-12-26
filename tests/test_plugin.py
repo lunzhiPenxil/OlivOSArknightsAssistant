@@ -13,10 +13,13 @@ from PIL import Image
 
 import OlivOSArknightsAssistant.config as config
 import OlivOSArknightsAssistant.gacha as gacha
+import OlivOSArknightsAssistant.guess as guess
 import OlivOSArknightsAssistant.image as image
 import OlivOSArknightsAssistant.main as plugin_main
 import OlivOSArknightsAssistant.message as message
+import OlivOSArknightsAssistant.operators as operators
 import OlivOSArknightsAssistant.pools_update as pools_update
+import OlivOSArknightsAssistant.reminders as reminders
 import OlivOSArknightsAssistant.storage as storage
 import OlivOSArknightsAssistant.utils as utils
 
@@ -60,6 +63,7 @@ def test_init_creates_data_dir_and_default_config():
     assert Path(config.plugin_data_dir).is_dir()
     assert Path(config.plugin_data_dir, config.global_config_file_name).is_file()
     assert Path(config.plugin_data_dir, config.avatar_folder_name).is_dir()
+    assert Path(config.plugin_data_dir, config.reminder_db_file_name).is_file()
 
 
 def test_lifecycle_callbacks_are_safe():
@@ -502,6 +506,7 @@ def test_scheduled_tasks_declared_when_schedule_api_available():
         pytest.skip('当前测试环境的 OlivOS 核心不含 scheduleAPI')
     assert callable(getattr(plugin_main.Event, 'daily_pool_update', None))
     assert callable(getattr(plugin_main.Event, 'pool_auto_check', None))
+    assert callable(getattr(plugin_main.Event, 'reminder_tick', None))
 
 
 def test_operator_command_profile_usage_and_not_found():
@@ -558,6 +563,69 @@ def test_materials_command_usage_profile_and_not_found():
     assert '没有找到干员：绝对不存在的干员' in event.replies[-1]
 
 
+def test_sanity_command():
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 理智')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 理智 <当前理智> [上限]' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智 30')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '当前理智：30 / 135（还差 105 点）' in result
+    assert '10 小时 30 分钟' in result
+    assert '预计回满：' in result
+
+    event = FakeEvent(message='/方舟 理智 100 200')
+    plugin_main.Event.private_message(event, proc)
+    assert '当前理智：100 / 200（还差 100 点）' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智 135')
+    plugin_main.Event.private_message(event, proc)
+    assert '已满' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智 abc')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 理智' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智 200 135')
+    plugin_main.Event.private_message(event, proc)
+    assert '参数有误' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智 30 135 1')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 理智' in event.replies[-1]
+
+
+def test_orundum_command():
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 合成玉')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '【合成玉计算】7 天' in result
+    assert '合计：3000 合成玉（5 抽）' in result
+
+    event = FakeEvent(message='/方舟 玉 10')
+    plugin_main.Event.private_message(event, proc)
+    result = event.replies[-1]
+    assert '【合成玉计算】10 天' in result
+    assert '合计：3300 合成玉（5 抽，余 300）' in result
+
+    event = FakeEvent(message='/方舟 合成玉 0')
+    plugin_main.Event.private_message(event, proc)
+    assert '参数有误' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 合成玉 abc')
+    plugin_main.Event.private_message(event, proc)
+    assert '参数有误' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 合成玉 7 8')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 合成玉' in event.replies[-1]
+
+
 def test_recruit_command_usage_unknown_and_limit():
     proc = FakeProc()
 
@@ -603,3 +671,323 @@ def test_recruit_command_calculates_with_aliases_and_dedup():
     plugin_main.Event.private_message(event, proc)
     result = event.replies[-1]
     assert '【公招计算】标签：近战位、输出、生存' in result
+
+
+def test_sanity_reminder_and_management_commands():
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+
+    event = FakeEvent(message='/方舟 理智提醒')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 理智提醒' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智提醒 200 135')
+    plugin_main.Event.private_message(event, proc)
+    assert '参数有误' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智提醒 135')
+    plugin_main.Event.private_message(event, proc)
+    assert '理智已经满了' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智提醒 30 135')
+    plugin_main.Event.private_message(event, proc)
+    created_text = event.replies[-1]
+    assert '已设置理智提醒（#' in created_text
+    assert '理智回满时提醒' in created_text
+
+    items = reminders.list_reminders('private', '20002')
+    assert len(items) == 1
+    assert items[0]['kind'] == 'sanity'
+    assert items[0]['bot_hash'] == 'bot-hash'
+    assert '理智已回满' in items[0]['message']
+    reminder_id = items[0]['id']
+
+    event = FakeEvent(message='/方舟 提醒列表')
+    plugin_main.Event.private_message(event, proc)
+    listed = event.replies[-1]
+    assert f'#{reminder_id} [理智·单次]' in listed
+    assert '理智已回满' in listed
+
+    event = FakeEvent(message='/方舟 取消提醒')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 取消提醒' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 取消提醒 abc')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 取消提醒' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 取消提醒 999')
+    plugin_main.Event.private_message(event, proc)
+    assert '未找到提醒 #999' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 取消提醒 全部')
+    plugin_main.Event.private_message(event, proc)
+    assert '已取消当前会话的 1 条提醒' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 提醒列表')
+    plugin_main.Event.private_message(event, proc)
+    assert '还没有待触发的提醒' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 理智提醒 30')
+    event.bot_info = None
+    plugin_main.Event.private_message(event, proc)
+    assert '无法获取当前会话或机器人信息' in event.replies[-1]
+
+
+def test_signin_reminder_daily_upsert_and_scope(monkeypatch):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+
+    event = FakeEvent(message='/方舟 签到提醒 8：30')
+    plugin_main.Event.private_message(event, proc)
+    assert '已设置每日签到提醒（#' in event.replies[-1]
+    assert '每天 08:30' in event.replies[-1]
+    items = reminders.list_reminders('private', '20002')
+    assert len(items) == 1
+    reminder_id = items[0]['id']
+
+    event = FakeEvent(message='/方舟 签到提醒')
+    plugin_main.Event.private_message(event, proc)
+    assert '每天 09:00' in event.replies[-1]
+    items = reminders.list_reminders('private', '20002')
+    assert len(items) == 1
+    assert items[0]['id'] == reminder_id
+    assert items[0]['due_ts'] >= int(time.time())
+
+    event = FakeEvent(message='/方舟 签到提醒 25:00')
+    plugin_main.Event.private_message(event, proc)
+    assert '时间格式有误' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 签到提醒 1 2')
+    plugin_main.Event.private_message(event, proc)
+    assert '用法：/方舟 签到提醒' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 签到提醒 07:00', group_id=456)
+    plugin_main.Event.group_message(event, proc)
+    assert '每天 07:00' in event.replies[-1]
+    group_items = reminders.list_reminders('group', '456')
+    assert len(group_items) == 1
+    assert group_items[0]['send_type'] == 'group'
+    assert group_items[0]['target_id'] == '456'
+
+    event = FakeEvent(message='/方舟 取消提醒 全部', group_id=456)
+    plugin_main.Event.group_message(event, proc)
+    assert '已取消当前会话的 1 条提醒' in event.replies[-1]
+    assert reminders.list_reminders('group', '456') == []
+    assert len(reminders.list_reminders('private', '20002')) == 1
+
+    event = FakeEvent(message='/方舟 签到提醒 09:00')
+    event.bot_info = None
+    plugin_main.Event.private_message(event, proc)
+    assert '无法获取当前会话或机器人信息' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 提醒列表')
+    event.bot_info = None
+    plugin_main.Event.private_message(event, proc)
+    assert '无法获取当前会话或机器人信息' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 取消提醒 全部')
+    event.bot_info = None
+    plugin_main.Event.private_message(event, proc)
+    assert '无法获取当前会话或机器人信息' in event.replies[-1]
+
+
+def test_check_reminders_handles_success_and_errors(monkeypatch):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+    context = {
+        'user_key': 'qq:20002',
+        'bot_hash': 'bot-hash',
+        'platform': 'qq',
+        'sdk': 'onebot',
+        'send_type': 'private',
+        'target_id': '20002',
+    }
+    reminder_id = reminders.add_reminder(context, 'sanity', '到期提醒', due_ts=1)
+    sent = []
+    monkeypatch.setattr(reminders, 'send_active_message', lambda p, r: sent.append(r['id']) or True)
+    assert message.check_reminders(proc) == 1
+    assert sent == [reminder_id]
+    assert message.check_reminders(proc) == 0
+
+    def raising_process_due(p):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(reminders, 'process_due', raising_process_due)
+    assert message.check_reminders(proc) == 0
+    assert any('检查到期提醒异常' in text for _, text in proc.logs)
+
+
+def _use_amiya_as_answer(monkeypatch):
+    amiya = operators.find_operators('阿米娅')[0]
+    monkeypatch.setattr(guess, 'choose_operator', lambda rng=None: amiya)
+    return amiya
+
+
+def test_reminder_failure_paths_and_specific_cancel(monkeypatch):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+    context = {
+        'user_key': 'qq:20002',
+        'bot_hash': 'bot-hash',
+        'platform': 'qq',
+        'sdk': 'onebot',
+        'send_type': 'private',
+        'target_id': '20002',
+    }
+
+    original_add = reminders.add_reminder
+    monkeypatch.setattr(reminders, 'add_reminder', lambda *args, **kwargs: None)
+    event = FakeEvent(message='/方舟 理智提醒 30')
+    plugin_main.Event.private_message(event, proc)
+    assert '保存提醒失败' in event.replies[-1]
+    monkeypatch.setattr(reminders, 'add_reminder', original_add)
+
+    original_upsert = reminders.upsert_daily_reminder
+    monkeypatch.setattr(reminders, 'upsert_daily_reminder', lambda *args, **kwargs: None)
+    event = FakeEvent(message='/方舟 签到提醒 09:00')
+    plugin_main.Event.private_message(event, proc)
+    assert '保存提醒失败' in event.replies[-1]
+    monkeypatch.setattr(reminders, 'upsert_daily_reminder', original_upsert)
+
+    original_cancel_all = reminders.cancel_all
+    monkeypatch.setattr(reminders, 'cancel_all', lambda send_type, target_id: -1)
+    event = FakeEvent(message='/方舟 取消提醒 全部')
+    plugin_main.Event.private_message(event, proc)
+    assert '取消提醒失败' in event.replies[-1]
+    monkeypatch.setattr(reminders, 'cancel_all', original_cancel_all)
+
+    reminder_id = reminders.add_reminder(context, 'sanity', '测试提醒', 9999999999)
+    event = FakeEvent(message=f'/方舟 取消提醒 {reminder_id}')
+    plugin_main.Event.private_message(event, proc)
+    assert f'已取消提醒 #{reminder_id}' in event.replies[-1]
+
+
+def test_signin_reminder_time_parsing_and_next_day(monkeypatch):
+    from datetime import datetime as real_datetime
+
+    class _FixedDateTime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 12, 0, 0)
+
+    monkeypatch.setattr(message, 'datetime', _FixedDateTime)
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+
+    event = FakeEvent(message='/方舟 签到提醒 09:00')
+    plugin_main.Event.private_message(event, proc)
+    assert '每天 09:00，下次 12-28 09:00' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 签到提醒 5')
+    plugin_main.Event.private_message(event, proc)
+    assert '每天 05:00' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 签到提醒 1:2:3')
+    plugin_main.Event.private_message(event, proc)
+    assert '时间格式有误' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 签到提醒 ab:cd')
+    plugin_main.Event.private_message(event, proc)
+    assert '时间格式有误' in event.replies[-1]
+
+
+def test_guess_operator_game_flow(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 猜干员')
+    plugin_main.Event.private_message(event, proc)
+    started = event.replies[-1]
+    assert '已开始猜干员！提示：★★★★★ 术师·中坚术师' in started
+    assert '发送 /方舟 猜干员 <干员名> 作答' in started
+    state, error = storage.load_guess_state(proc, event)
+    assert error is None
+    assert state['char_id'] == 'char_002_amiya'
+    assert state['guesses'] == 0
+    assert state['hints'] == 0
+
+    event = FakeEvent(message='/方舟 猜干员 银灰')
+    plugin_main.Event.private_message(event, proc)
+    wrong_known = event.replies[-1]
+    assert '不是【银灰】：答案星级更低' in wrong_known
+    assert '职业不同' in wrong_known
+    assert '已猜 1 次' in wrong_known
+
+    event = FakeEvent(message='/方舟 猜干员 不存在的人')
+    plugin_main.Event.private_message(event, proc)
+    wrong_unknown = event.replies[-1]
+    assert '没有猜中：不存在的人' in wrong_unknown
+    assert '已猜 2 次' in wrong_unknown
+
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert '提示 1/3：子职业：中坚术师' in event.replies[-1]
+    assert '阵营：罗德岛' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 hint')
+    plugin_main.Event.private_message(event, proc)
+    assert '提示 2/3：特性：攻击造成法术伤害' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert '提示 3/3：名称：阿○○（3 个字）' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert '提示已经全部用完了（3 条）' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 Amiya')
+    plugin_main.Event.private_message(event, proc)
+    assert '猜对了！答案就是 【阿米娅】★★★★★ 术师·中坚术师，共猜了 3 次。' in event.replies[-1]
+    assert storage.load_guess_state(proc, event) == (None, None)
+
+
+def test_guess_operator_give_up_and_inactive_cases(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert '还没有进行中的猜干员游戏' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 放弃')
+    plugin_main.Event.private_message(event, proc)
+    assert '还没有进行中的猜干员游戏' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 阿米娅')
+    plugin_main.Event.private_message(event, proc)
+    assert '还没有进行中的猜干员游戏' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜')
+    plugin_main.Event.private_message(event, proc)
+    assert '已开始猜干员' in event.replies[-1]
+
+    event = FakeEvent(message='/方舟 猜干员 放弃')
+    plugin_main.Event.private_message(event, proc)
+    assert '已放弃本次猜干员，答案是 【阿米娅】★★★★★ 术师·中坚术师' in event.replies[-1]
+    assert storage.load_guess_state(proc, event) == (None, None)
+
+
+def test_guess_operator_invalid_state_and_errors(monkeypatch):
+    _use_amiya_as_answer(monkeypatch)
+    proc = FakeProc()
+
+    event = FakeEvent(message='/方舟 猜干员')
+    plugin_main.Event.private_message(event, proc)
+    storage.save_guess_state(proc, event, {'char_id': 'char_missing', 'guesses': 0, 'hints': 0})
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert '猜干员进度已失效' in event.replies[-1]
+    assert storage.load_guess_state(proc, event) == (None, None)
+
+    proc.database.get_error = RuntimeError('read boom')
+    event = FakeEvent(message='/方舟 猜干员 提示')
+    plugin_main.Event.private_message(event, proc)
+    assert '读取猜干员进度失败，请查看日志' in event.replies[-1]
+    proc.database.get_error = None
+
+    proc.database.set_error = RuntimeError('write boom')
+    event = FakeEvent(message='/方舟 猜干员')
+    plugin_main.Event.private_message(event, proc)
+    assert '保存猜干员进度失败，请查看日志' in event.replies[-1]

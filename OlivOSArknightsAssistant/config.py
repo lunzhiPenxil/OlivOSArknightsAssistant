@@ -18,12 +18,14 @@ builtin_pools_file_name = 'pools.json'
 builtin_operators_file_name = 'operators.json'
 user_pools_file_name = 'pools.json'
 history_db_file_name = 'history.db'
+reminder_db_file_name = 'reminders.db'
 
 # 每个用户在抽卡历史库中最多保留的记录条数（超出后删除最早记录）
 history_max_rows = 2000
 
-# 用户保底状态保存在 Proc.database 中的配置项名称。
+# 用户保底状态与猜干员会话保存在 Proc.database 中的配置项名称。
 user_state_config_key = 'gacha_state'
+guess_state_config_key = 'guess_state'
 
 output_mode_image = 'image'
 output_mode_text = 'text'

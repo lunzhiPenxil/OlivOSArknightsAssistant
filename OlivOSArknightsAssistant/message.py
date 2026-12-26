@@ -13,6 +13,13 @@
 - /方舟 干员 <名称>             查询干员档案（属性/天赋/技能）
 - /方舟 材料 <名称>             查询干员培养材料（精英化/技能/专精）
 - /方舟 公招 <标签...>          公开招募标签组合计算
+- /方舟 理智 <当前理智> [上限]  计算理智回满时间
+- /方舟 合成玉 [天数]           估算可获得合成玉
+- /方舟 理智提醒 <当前理智> [上限]  理智回满时主动提醒
+- /方舟 签到提醒 [HH:MM]        设置每日签到提醒
+- /方舟 提醒列表                查看当前会话的提醒
+- /方舟 取消提醒 <编号|全部>    取消提醒
+- /方舟 猜干员 [答案|提示|放弃] 猜干员小游戏
 - /方舟 状态
 - /方舟 帮助
 
@@ -23,8 +30,9 @@ default_output_mode 字段，命令参数可以临时覆盖。
 import base64
 import os
 import time
+from datetime import datetime, timedelta
 
-from . import config, gacha, history, image, operators, pools_update, storage, utils
+from . import calc, config, gacha, guess, history, image, operators, pools_update, reminders, storage, utils
 
 
 def handle_init(plugin_event, Proc) -> None:
@@ -33,6 +41,7 @@ def handle_init(plugin_event, Proc) -> None:
     storage.ensure_data_dir()
     storage.ensure_global_config()
     history.init_db()
+    reminders.init_db()
     _load_user_pools(Proc)
     utils.info_log(Proc, '明日方舟助手 init 完成')
 
@@ -125,6 +134,12 @@ def build_help_text(pool: gacha.Pool) -> str:
         '/方舟 干员 <名称> — 查询干员档案（属性/天赋/技能）',
         '/方舟 材料 <名称> — 查询干员培养材料（精英化/技能/专精）',
         '/方舟 公招 <标签...> — 公开招募标签组合计算',
+        '/方舟 理智 <当前理智> [上限] — 计算理智回满时间',
+        '/方舟 合成玉 [天数] — 估算可获得合成玉',
+        '/方舟 理智提醒 <当前理智> [上限] — 理智回满时主动提醒',
+        '/方舟 签到提醒 [HH:MM] — 设置每日签到提醒（默认 09:00）',
+        '/方舟 提醒列表 / 取消提醒 <编号|全部> — 管理提醒',
+        '/方舟 猜干员 [答案|提示|放弃] — 猜干员小游戏',
         '/方舟 状态 — 查看当前卡池与保底进度',
         '/方舟 帮助 — 显示本帮助',
         f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
@@ -531,6 +546,334 @@ def handle_recruit(plugin_event, Proc, argument: str) -> None:
     utils.reply_message(plugin_event, operators.format_recruit_result(result))
 
 
+def _parse_int(text: str) -> int | None:
+    try:
+        return int(str(text).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _sanity_arguments(argument: str) -> tuple[int | None, int | None]:
+    parts = utils.safe_str(argument).split()
+    if not parts or len(parts) > 2:
+        return None, None
+    current = _parse_int(parts[0])
+    cap = calc.DEFAULT_SANITY_CAP if len(parts) == 1 else _parse_int(parts[1])
+    return current, cap
+
+
+def handle_sanity(plugin_event, Proc, argument: str) -> None:
+    """理智计算：根据当前理智与上限计算回满所需时间。"""
+    usage = '用法：/方舟 理智 <当前理智> [上限]\n例如：/方舟 理智 30 135（默认上限 135，每 6 分钟恢复 1 点）'
+    current, cap = _sanity_arguments(argument)
+    if current is None or cap is None:
+        utils.reply_message(plugin_event, usage)
+        return
+    try:
+        plan = calc.sanity_plan(current, cap)
+    except ValueError as exception_object:
+        utils.reply_message(plugin_event, f'参数有误：{exception_object}\n{usage}')
+        return
+    utils.reply_message(plugin_event, calc.format_sanity_plan(plan))
+
+
+def handle_orundum(plugin_event, Proc, argument: str) -> None:
+    """合成玉计算：按日常/周常/剿灭估算指定天数可获得的合成玉。"""
+    usage = '用法：/方舟 合成玉 [天数]\n例如：/方舟 合成玉 7（默认 7 天，按日常任务 + 周常任务 + 剿灭作战整周估算）'
+    parts = utils.safe_str(argument).split()
+    if not parts:
+        days = 7
+    elif len(parts) == 1:
+        days = _parse_int(parts[0])
+        if days is None or days < 1 or days > 365:
+            utils.reply_message(plugin_event, f'参数有误：天数需为 1~365 的整数\n{usage}')
+            return
+    else:
+        utils.reply_message(plugin_event, usage)
+        return
+    utils.reply_message(plugin_event, calc.format_orundum_plan(calc.orundum_plan(days)))
+
+
+def _reminder_context(plugin_event) -> dict | None:
+    """从消息事件提取提醒目标上下文（会话类型、目标 ID、机器人 hash）。"""
+    user_key = utils.get_user_key(plugin_event)
+    user_id = utils.get_sender_id_from_event(plugin_event)
+    group_id = utils.get_group_id_from_event(plugin_event)
+    platform_info = getattr(plugin_event, 'platform', None)
+    sdk = platform_info.get('sdk', '') if isinstance(platform_info, dict) else ''
+    bot_info = getattr(plugin_event, 'bot_info', None)
+    bot_hash = utils.safe_str(getattr(bot_info, 'hash', ''))
+    if not user_key or not bot_hash:
+        return None
+    if group_id not in ('', '-1', '0'):
+        send_type = 'group'
+        target_id = group_id
+        host_id = getattr(getattr(plugin_event, 'data', None), 'host_id', None)
+    else:
+        send_type = 'private'
+        target_id = user_id
+        host_id = None
+    return {
+        'user_key': user_key,
+        'bot_hash': bot_hash,
+        'platform': utils.get_platform_from_event(plugin_event),
+        'sdk': sdk,
+        'send_type': send_type,
+        'target_id': target_id,
+        'host_id': host_id,
+    }
+
+
+def _parse_hhmm(text: str) -> tuple[int, int] | None:
+    value = utils.safe_str(text).strip().replace('：', ':')
+    if not value:
+        return 9, 0
+    parts = value.split(':')
+    if len(parts) == 1:
+        hour_text, minute_text = parts[0], '0'
+    elif len(parts) == 2:
+        hour_text, minute_text = parts
+    else:
+        return None
+    try:
+        hour = int(hour_text)
+        minute = int(minute_text)
+    except ValueError:
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return hour, minute
+
+
+def handle_sanity_reminder(plugin_event, Proc, argument: str) -> None:
+    """设置理智回满提醒：在各用户/会话中到期时主动发送消息。"""
+    usage = '用法：/方舟 理智提醒 <当前理智> [上限]\n例如：/方舟 理智提醒 30 135'
+    current, cap = _sanity_arguments(argument)
+    if current is None or cap is None:
+        utils.reply_message(plugin_event, usage)
+        return
+    now = datetime.now()
+    try:
+        plan = calc.sanity_plan(current, cap, now=now)
+    except ValueError as exception_object:
+        utils.reply_message(plugin_event, f'参数有误：{exception_object}\n{usage}')
+        return
+    if plan['full']:
+        utils.reply_message(plugin_event, '理智已经满了，无需设置提醒')
+        return
+    context = _reminder_context(plugin_event)
+    if context is None:
+        utils.reply_message(plugin_event, '无法获取当前会话或机器人信息，暂时无法设置提醒')
+        return
+    due_ts = int(now.timestamp()) + plan['minutes'] * 60
+    message_text = f'【明日方舟助手】理智已回满（上限 {cap}），记得上线清理理智～'
+    reminder_id = reminders.add_reminder(context, 'sanity', message_text, due_ts, 'once')
+    if reminder_id is None:
+        utils.reply_message(plugin_event, '保存提醒失败，请查看日志')
+        return
+    utils.reply_message(
+        plugin_event,
+        f'已设置理智提醒（#{reminder_id}）：预计 {plan["due"].strftime("%m-%d %H:%M")} 理智回满时提醒',
+    )
+
+
+def handle_signin_reminder(plugin_event, Proc, argument: str) -> None:
+    """设置每日签到提醒（默认 09:00，可指定 HH:MM）。"""
+    usage = '用法：/方舟 签到提醒 [HH:MM]\n例如：/方舟 签到提醒 09:00（默认 09:00，每天定时提醒）'
+    parts = utils.safe_str(argument).split()
+    if len(parts) > 1:
+        utils.reply_message(plugin_event, usage)
+        return
+    parsed = _parse_hhmm(parts[0] if parts else '')
+    if parsed is None:
+        utils.reply_message(plugin_event, f'时间格式有误，请使用 HH:MM（00:00~23:59）\n{usage}')
+        return
+    hour, minute = parsed
+    context = _reminder_context(plugin_event)
+    if context is None:
+        utils.reply_message(plugin_event, '无法获取当前会话或机器人信息，暂时无法设置提醒')
+        return
+    now = datetime.now()
+    due = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if due <= now:
+        due += timedelta(days=1)
+    message_text = '【明日方舟助手】该签到啦！别忘了上线签到和完成每日任务～'
+    reminder_id = reminders.upsert_daily_reminder(context, 'signin', message_text, int(due.timestamp()))
+    if reminder_id is None:
+        utils.reply_message(plugin_event, '保存提醒失败，请查看日志')
+        return
+    utils.reply_message(
+        plugin_event,
+        f'已设置每日签到提醒（#{reminder_id}）：每天 {hour:02d}:{minute:02d}，下次 {due.strftime("%m-%d %H:%M")}',
+    )
+
+
+def handle_reminder_list(plugin_event, Proc) -> None:
+    """查看当前会话中待触发的提醒。"""
+    context = _reminder_context(plugin_event)
+    if context is None:
+        utils.reply_message(plugin_event, '无法获取当前会话或机器人信息，暂时无法查询提醒')
+        return
+    items = reminders.list_reminders(context['send_type'], context['target_id'])
+    if items is None:
+        utils.reply_message(plugin_event, '读取提醒列表失败，请查看日志')
+        return
+    if not items:
+        utils.reply_message(plugin_event, '当前会话还没有待触发的提醒')
+        return
+    kind_labels = {'sanity': '理智', 'signin': '签到'}
+    lines = [f'【提醒列表】共 {len(items)} 条']
+    for item in items:
+        kind_label = kind_labels.get(item['kind'], item['kind'])
+        repeat_label = '每日' if item['repeat_mode'] == 'daily' else '单次'
+        time_text = time.strftime('%m-%d %H:%M', time.localtime(item['due_ts']))
+        lines.append(f'#{item["id"]} [{kind_label}·{repeat_label}] {time_text} — {item["message"]}')
+    utils.reply_message(plugin_event, '\n'.join(lines))
+
+
+def handle_reminder_cancel(plugin_event, Proc, argument: str) -> None:
+    """取消当前会话的指定提醒或全部提醒。"""
+    usage = '用法：/方舟 取消提醒 <编号|全部>\n编号可通过 /方舟 提醒列表 查看'
+    context = _reminder_context(plugin_event)
+    if context is None:
+        utils.reply_message(plugin_event, '无法获取当前会话或机器人信息，暂时无法取消提醒')
+        return
+    raw = utils.safe_str(argument).strip()
+    if not raw:
+        utils.reply_message(plugin_event, usage)
+        return
+    if raw.casefold() in ('全部', 'all'):
+        count = reminders.cancel_all(context['send_type'], context['target_id'])
+        if count < 0:
+            utils.reply_message(plugin_event, '取消提醒失败，请查看日志')
+        else:
+            utils.reply_message(plugin_event, f'已取消当前会话的 {count} 条提醒')
+        return
+    reminder_id = _parse_int(raw)
+    if reminder_id is None or reminder_id <= 0:
+        utils.reply_message(plugin_event, usage)
+        return
+    if reminders.cancel_reminder(context['send_type'], context['target_id'], reminder_id):
+        utils.reply_message(plugin_event, f'已取消提醒 #{reminder_id}')
+    else:
+        utils.reply_message(plugin_event, f'未找到提醒 #{reminder_id}（可能已触发或不属于当前会话）')
+
+
+def check_reminders(Proc) -> int:
+    """定时任务回调：发送到期的提醒消息。"""
+    try:
+        sent_count = reminders.process_due(Proc)
+        if sent_count:
+            utils.info_log(Proc, f'已发送 {sent_count} 条到期提醒')
+        return sent_count
+    except Exception as exception_object:
+        utils.error_log(Proc, f'检查到期提醒异常：{exception_object!r}')
+        return 0
+
+
+def _format_operator_brief(operator: dict) -> str:
+    stars = '★' * int(operator.get('rarity') or 0)
+    profession = str(operator.get('profession') or '')
+    sub_profession = str(operator.get('sub_profession') or '')
+    profession_text = f'{profession}·{sub_profession}' if sub_profession else profession
+    return f'【{operator.get("name", "")}】{stars} {profession_text}'
+
+
+def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:
+    """读取当前猜干员会话与谜底干员；异常或无会话时直接回复并返回 (None, None)。"""
+    state, error = storage.load_guess_state(Proc, plugin_event)
+    if error:
+        utils.error_log(Proc, f'读取猜干员进度失败：{error}')
+        utils.reply_message(plugin_event, '读取猜干员进度失败，请查看日志')
+        return None, None
+    if state is None:
+        utils.reply_message(plugin_event, '还没有进行中的猜干员游戏，发送 /方舟 猜干员 开始')
+        return None, None
+    normalized = guess.normalize_state(state)
+    if normalized is None:
+        storage.clear_guess_state(Proc, plugin_event)
+        utils.reply_message(plugin_event, '猜干员进度已失效，请发送 /方舟 猜干员 重新开始')
+        return None, None
+    operator = operators.get_operator(normalized['char_id'])
+    if operator is None:
+        storage.clear_guess_state(Proc, plugin_event)
+        utils.reply_message(plugin_event, '猜干员进度已失效，请发送 /方舟 猜干员 重新开始')
+        return None, None
+    return normalized, operator
+
+
+def handle_guess(plugin_event, Proc, argument: str) -> None:
+    """猜干员小游戏：无参数开始、提示、放弃或提交答案。"""
+    raw = utils.safe_str(argument).strip()
+    if not raw:
+        state = guess.start_game()
+        if not storage.save_guess_state(Proc, plugin_event, state):
+            utils.reply_message(plugin_event, '保存猜干员进度失败，请查看日志')
+            return
+        operator = operators.get_operator(state['char_id'])
+        if operator is None:
+            utils.reply_message(plugin_event, '猜干员数据异常，请稍后重试')
+            return
+        utils.reply_message(
+            plugin_event,
+            '已开始猜干员！' + guess.format_initial_hint(operator) + '\n'
+            '发送 /方舟 猜干员 <干员名> 作答，/方舟 猜干员 提示 获取提示，/方舟 猜干员 放弃 查看答案。',
+        )
+        return
+
+    keyword = raw.casefold()
+    if keyword in ('提示', 'hint'):
+        normalized, operator = _load_guess_operator(plugin_event, Proc)
+        if normalized is None or operator is None:
+            return
+        if normalized['hints'] >= guess.HINT_LIMIT:
+            utils.reply_message(
+                plugin_event,
+                f'提示已经全部用完了（{guess.HINT_LIMIT} 条），发送答案或输入 放弃 查看答案',
+            )
+            return
+        hint = guess.hint_list(operator)[normalized['hints']]
+        normalized['hints'] += 1
+        if not storage.save_guess_state(Proc, plugin_event, normalized):
+            utils.error_log(Proc, '保存猜干员进度失败')
+        utils.reply_message(plugin_event, f'提示 {normalized["hints"]}/{guess.HINT_LIMIT}：{hint}')
+        return
+
+    if keyword in ('放弃', '结束', '答案', 'giveup'):
+        normalized, operator = _load_guess_operator(plugin_event, Proc)
+        if normalized is None or operator is None:
+            return
+        storage.clear_guess_state(Proc, plugin_event)
+        utils.reply_message(
+            plugin_event,
+            f'已放弃本次猜干员，答案是 {_format_operator_brief(operator)}。想要再玩请发送 /方舟 猜干员',
+        )
+        return
+
+    normalized, operator = _load_guess_operator(plugin_event, Proc)
+    if normalized is None or operator is None:
+        return
+    if guess.check_guess(operator, raw):
+        storage.clear_guess_state(Proc, plugin_event)
+        utils.reply_message(
+            plugin_event,
+            f'猜对了！答案就是 {_format_operator_brief(operator)}，共猜了 {normalized["guesses"] + 1} 次。',
+        )
+        return
+    normalized['guesses'] += 1
+    if not storage.save_guess_state(Proc, plugin_event, normalized):
+        utils.error_log(Proc, '保存猜干员进度失败')
+    guessed = guess.identify_operator(raw)
+    if guessed is not None:
+        feedback = guess.compare_guess(operator, guessed)
+    else:
+        feedback = f'没有猜中：{raw}'
+    utils.reply_message(
+        plugin_event,
+        f'{feedback}\n已猜 {normalized["guesses"]} 次，继续加油！发送 提示 可获取提示。',
+    )
+
+
 def dispatch_message(plugin_event, Proc) -> None:
     """解析消息并分派到对应子命令；无关消息静默返回。"""
     original_text = utils.get_message_text_from_event(plugin_event)
@@ -578,6 +921,27 @@ def dispatch_message(plugin_event, Proc) -> None:
         return
     if subcommand in ('公招', '招募', '公开招募'):
         handle_recruit(plugin_event, Proc, argument)
+        return
+    if subcommand == '理智':
+        handle_sanity(plugin_event, Proc, argument)
+        return
+    if subcommand in ('合成玉', '玉'):
+        handle_orundum(plugin_event, Proc, argument)
+        return
+    if subcommand == '理智提醒':
+        handle_sanity_reminder(plugin_event, Proc, argument)
+        return
+    if subcommand == '签到提醒':
+        handle_signin_reminder(plugin_event, Proc, argument)
+        return
+    if subcommand in ('提醒列表', '提醒'):
+        handle_reminder_list(plugin_event, Proc)
+        return
+    if subcommand in ('取消提醒', '删除提醒'):
+        handle_reminder_cancel(plugin_event, Proc, argument)
+        return
+    if subcommand in ('猜干员', '猜'):
+        handle_guess(plugin_event, Proc, argument)
         return
     if subcommand in ('帮助', 'help'):
         handle_help(plugin_event, Proc)

@@ -26,7 +26,12 @@ def test_load_global_config_falls_back_to_default():
 
 
 def test_save_and_load_global_config_round_trip():
-    custom = {'default_output_mode': 'text', 'avatar_enable': False}
+    custom = {
+        'default_output_mode': 'text',
+        'avatar_enable': False,
+        'pool_update_command_enable': True,
+        'operator_update_command_enable': True,
+    }
     assert storage.save_global_config(custom) is True
     assert storage.load_global_config() == custom
 
@@ -35,7 +40,15 @@ def test_load_global_config_normalizes_invalid_values():
     config_path = storage.get_global_config_path()
     os.makedirs(os.path.dirname(config_path), exist_ok=True)
     with open(config_path, 'w', encoding='utf-8') as file_object:
-        json.dump({'default_output_mode': 'bad', 'avatar_enable': 'yes'}, file_object)
+        json.dump(
+            {
+                'default_output_mode': 'bad',
+                'avatar_enable': 'yes',
+                'pool_update_command_enable': 'yes',
+                'operator_update_command_enable': 1,
+            },
+            file_object,
+        )
     assert storage.load_global_config() == config.default_global_config
 
 

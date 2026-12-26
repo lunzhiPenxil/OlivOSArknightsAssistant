@@ -2,7 +2,7 @@
 
 测试覆盖以下内容：
 
-- `test_plugin.py`：`app.json` 清单契约（无 BOM、无界面配置）、`main.Event` 回调入口、指令解析与抽卡/卡池/记录/干员/干员更新/公招/计算器/提醒/猜干员/帮助/失败回退流程；
+- `test_plugin.py`：`app.json` 清单契约（无 BOM、无界面配置）、`main.Event` 回调入口、指令解析与抽卡/卡池/记录/干员/干员更新/公招/计算器/提醒/猜干员/帮助/失败回退流程，以及初始化时异步启动卡池/干员更新检查；
 - `test_gacha.py`：抽卡概率表、6★ 保底递增、新寻访特惠 5★ 保底、UP 分配与用户状态迁移；
 - `test_storage.py`：全局配置读写与用户保底状态（`Proc.database`）存取；
 - `test_image.py`：图片渲染输出、干员头像下载缓存、字体回退；
@@ -13,13 +13,14 @@
 - `test_calc.py`：理智回满时间、合成玉估算与格式化；
 - `test_reminders.py`：提醒 SQLite 存取、到期处理、每日顺延与主动发送（fake OlivOS）；
 - `test_guess.py`：猜干员状态规范化、提示生成、答案判定与对比反馈；
+- `test_webui.py`：插件 WebUI 消息桥处理、设置读写、缓存浏览、后台刷新状态、安全校验与异常回包；
 - `fakes.py`：事件、Proc 与用户配置数据库的测试替身。
 
 不要把真实账号、真实模型请求或本地开发者配置写进测试。
 
 ## 本地运行
 
-`OlivOSArknightsAssistant/data/operators.json` 不纳入版本控制，首次运行测试前需先生成（CI 会自动执行 `python scripts/build_operators.py`）：
+`OlivOSArknightsAssistant/data/operators.json` 不纳入版本控制，首次运行测试前需先生成（CI 的 `test` job 会自动执行 `python scripts/build_operators.py`，该文件不会进入 `build` job 的 OPK）：
 
 ```powershell
 python scripts/build_operators.py
@@ -46,11 +47,11 @@ python -m pytest tests `
 
 ## 当前基线
 
-- 测试数：193（在支持 scheduleAPI 的核心下 194；开发版 OlivOS 会跳过 1 个定时任务声明测试）
-- 行覆盖率：92.72%（2903 / 3131）
-- 分支覆盖率：90.55%（891 / 984）
-- 行与分支综合覆盖率：92.20%
+- 测试数：207（在支持 scheduleAPI 的核心下 208；开发版 OlivOS 会跳过 1 个定时任务声明测试）
+- 行覆盖率：93.02%（3212 / 3453）
+- 分支覆盖率：91.84%（990 / 1078）
+- 行与分支综合覆盖率：92.74%
 
 ## CI 顺序
 
-`.github/workflows/ci.yml` 固定为 `flake8 -> tests + coverage -> build`，前一步失败时后续任务不会执行。`test` job 在测试前运行 `scripts/build_operators.py` 并上传 `operator-data` artifact，`build` job 下载该 artifact 后再打包 OPK；另有每日 `schedule` 定时运行同一流程。
+`.github/workflows/ci.yml` 固定为 `flake8 -> tests + coverage -> build`，前一步失败时后续任务不会执行。`test` job 在测试前运行 `scripts/build_operators.py` 生成测试用干员数据（不传给 `build` job），`build` job 从干净的仓库检出直接打包 OPK，因此 OPK 不含 `operators.json`，插件运行时通过在线同步获取干员数据。

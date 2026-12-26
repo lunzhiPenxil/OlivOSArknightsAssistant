@@ -18,6 +18,7 @@
 
 import json
 import random
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -164,6 +165,7 @@ class Pool:
 # ---------------------------------------------------------------------------
 _POOLS: dict[str, Pool] = {}
 _POOL_ORDER: list[str] = []
+_registry_lock = threading.RLock()
 
 
 def _builtin_pools_path() -> Path:
@@ -185,13 +187,14 @@ def parse_pool_payload(payload) -> list[Pool]:
 
 
 def _install_pools(pools: list[Pool]) -> None:
-    _POOLS.clear()
-    _POOL_ORDER.clear()
-    for pool in pools:
-        if pool.pool_id in _POOLS:
-            continue
-        _POOLS[pool.pool_id] = pool
-        _POOL_ORDER.append(pool.pool_id)
+    with _registry_lock:
+        _POOLS.clear()
+        _POOL_ORDER.clear()
+        for pool in pools:
+            if pool.pool_id in _POOLS:
+                continue
+            _POOLS[pool.pool_id] = pool
+            _POOL_ORDER.append(pool.pool_id)
 
 
 def load_builtin_pools() -> None:
@@ -205,19 +208,22 @@ load_builtin_pools()
 
 def list_pools() -> list[Pool]:
     """按列表顺序返回当前可用卡池。"""
-    return [_POOLS[pool_id] for pool_id in _POOL_ORDER]
+    with _registry_lock:
+        return [_POOLS[pool_id] for pool_id in _POOL_ORDER]
 
 
 def get_pool(pool_id: str | None) -> Pool | None:
     """按 pool_id 查找卡池，找不到返回 None。"""
     if not pool_id:
         return None
-    return _POOLS.get(pool_id)
+    with _registry_lock:
+        return _POOLS.get(pool_id)
 
 
 def default_pool() -> Pool:
     """默认卡池（列表中第一个，通常为当前标准寻访）。"""
-    return _POOLS[_POOL_ORDER[0]]
+    with _registry_lock:
+        return _POOLS[_POOL_ORDER[0]]
 
 
 def replace_pools(pool_dicts: list[dict]) -> list[Pool]:

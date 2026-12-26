@@ -18,6 +18,10 @@ _DATA_INFO: dict = {'generated_at': 0, 'source': '', 'builtin': True}
 _OPERATORS: dict[str, dict] | None = None
 
 
+class OperatorDataUnavailable(ValueError):
+    """干员数据尚未同步或不可用。"""
+
+
 def _read_builtin_raw_text() -> str:
     try:
         path = Path(__file__).resolve().parent / 'data' / config.builtin_operators_file_name
@@ -111,11 +115,11 @@ def load_builtin_operators() -> dict[str, dict]:
     """重新载入内置干员数据快照。"""
     text = _load_raw_text()
     if not text:
-        raise ValueError('内置干员数据不存在或为空')
+        raise OperatorDataUnavailable('干员数据尚未载入，请等待自动同步或发送 /方舟 干员更新')
     try:
         payload = json.loads(text)
     except ValueError as exception_object:
-        raise ValueError(f'内置干员数据解析失败：{exception_object!r}') from exception_object
+        raise OperatorDataUnavailable(f'内置干员数据解析失败：{exception_object!r}') from exception_object
     return apply_operator_payload(payload, builtin=True)
 
 
@@ -126,6 +130,15 @@ def get_operators() -> dict[str, dict]:
     return _OPERATORS
 
 
+def has_operator_data() -> bool:
+    """当前是否有可用的干员数据（内置快照或在线同步写入的用户数据）。"""
+    try:
+        get_operators()
+        return True
+    except OperatorDataUnavailable:
+        return False
+
+
 def operator_data_info() -> dict:
     """返回当前生效干员数据的元信息（generated_at / source / 是否内置）。"""
     get_operators()
@@ -133,8 +146,14 @@ def operator_data_info() -> dict:
 
 
 def operator_data_generated_at() -> int:
-    """当前生效干员数据的生成时间戳（秒）。"""
-    get_operators()
+    """当前生效干员数据的生成时间戳（秒）；无可用数据时返回 0。"""
+    if _OPERATORS is None:
+        if not _RAW_TEXT:
+            return 0
+        try:
+            load_builtin_operators()
+        except (ValueError, TypeError):
+            return 0
     try:
         return int(_DATA_INFO.get('generated_at') or 0)
     except (TypeError, ValueError):

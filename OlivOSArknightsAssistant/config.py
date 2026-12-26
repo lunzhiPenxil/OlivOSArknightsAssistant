@@ -39,6 +39,9 @@ output_mode_image_alias = {'图片', '图', 'image'}
 default_global_config = {
     'default_output_mode': output_mode_image,
     'avatar_enable': True,
+    # 在线更新指令默认关闭，仅能在 WebUI 设置中开启后显示于帮助并可执行
+    'pool_update_command_enable': False,
+    'operator_update_command_enable': False,
 }
 
 # 指令前缀与命令根词：/方舟 单抽、/方舟 十连、/方舟 帮助、/方舟 状态

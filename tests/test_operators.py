@@ -94,14 +94,23 @@ def test_load_builtin_operators_errors():
     original_text = operators._RAW_TEXT
     try:
         operators._RAW_TEXT = ''
+        operators._OPERATORS = None
+        assert operators.operator_data_generated_at() == 0
+        assert operators.has_operator_data() is False
+        with pytest.raises(operators.OperatorDataUnavailable):
+            operators.get_operators()
         with pytest.raises(ValueError):
             operators.load_builtin_operators()
         operators._RAW_TEXT = '{bad json'
+        assert operators.operator_data_generated_at() == 0
+        assert operators.has_operator_data() is False
         with pytest.raises(ValueError):
             operators.load_builtin_operators()
     finally:
         operators._RAW_TEXT = original_text
+        operators._OPERATORS = None
         operators.load_builtin_operators()
+    assert operators.has_operator_data() is True
 
 
 def test_find_operators_exact_and_casefold():

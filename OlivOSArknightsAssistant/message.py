@@ -30,6 +30,7 @@ default_output_mode 字段，命令参数可以临时覆盖。
 
 import base64
 import os
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -48,9 +49,12 @@ from . import (
     utils,
 )
 
+_pool_update_lock = threading.Lock()
+_operator_update_lock = threading.Lock()
+
 
 def handle_init(plugin_event, Proc) -> None:
-    """插件 init：准备可写数据目录、默认全局配置、历史库，并载入用户更新的卡池与干员数据。"""
+    """插件 init：准备可写数据目录、配置与数据库，载入本地缓存，并异步启动卡池/干员数据更新检查。"""
     utils.set_runtime_proc(Proc)
     storage.ensure_data_dir()
     storage.ensure_global_config()
@@ -59,6 +63,7 @@ def handle_init(plugin_event, Proc) -> None:
     _load_user_pools(Proc)
     _load_user_operators(Proc)
     utils.info_log(Proc, '明日方舟助手 init 完成')
+    start_background_updates(Proc)
 
 
 def handle_init_after(plugin_event, Proc) -> None:
@@ -102,6 +107,9 @@ def _load_user_operators(Proc) -> None:
     builtin_ok = True
     try:
         operators.load_builtin_operators()
+    except operators.OperatorDataUnavailable:
+        builtin_ok = False
+        utils.info_log(Proc, '未找到内置干员数据，等待在线同步或在 WebUI 缓存页刷新干员数据')
     except Exception as exception_object:
         builtin_ok = False
         utils.error_log(Proc, f'载入内置干员数据失败：{exception_object!r}')
@@ -131,6 +139,33 @@ def _load_user_operators(Proc) -> None:
         utils.error_log(Proc, f'用户干员数据无效，继续使用内置干员数据：{exception_object!r}')
         return
     utils.info_log(Proc, f'已载入用户干员数据（{len(entries)} 名干员，生成时间戳 {generated_at}）')
+
+
+def _run_update_task(Proc, task_name: str, target) -> None:
+    """后台更新线程入口：捕获异常，避免线程静默退出。"""
+    try:
+        target()
+    except Exception as exception_object:
+        utils.error_log(Proc, f'后台更新任务 {task_name} 异常：{exception_object!r}')
+
+
+def start_background_updates(Proc) -> list:
+    """在初始化时异步启动卡池与干员数据检查，不阻塞启动流程；返回启动的线程列表。"""
+    tasks = (
+        ('pool_auto_update', lambda: check_and_update_pools(Proc)),
+        ('operator_auto_update', lambda: check_and_update_operators(Proc)),
+    )
+    threads = []
+    for task_name, target in tasks:
+        thread = threading.Thread(
+            target=_run_update_task,
+            args=(Proc, task_name, target),
+            name=f'{config.plugin_name}-{task_name}',
+            daemon=True,
+        )
+        thread.start()
+        threads.append(thread)
+    return threads
 
 
 def get_state_pool(state: dict) -> gacha.Pool:
@@ -170,21 +205,28 @@ def build_text_result(pool: gacha.Pool, results: list, state: dict) -> str:
     return '\n'.join(lines)
 
 
-def build_help_text(pool: gacha.Pool) -> str:
-    """帮助文本，包含指令说明与当前选中卡池信息。"""
+def build_help_text(pool: gacha.Pool, global_config: dict | None = None) -> str:
+    """帮助文本，包含指令说明与当前选中卡池信息（更新指令仅在 WebUI 开关启用时显示）。"""
+    config_data = global_config or {}
     lines = [
         '【方舟助手 · 帮助】',
         '/方舟 单抽 [图片|文字] — 在当前卡池单抽 1 次',
         '/方舟 十连 [图片|文字] — 在当前卡池十连 10 次',
         '/方舟 卡池 — 查看可用卡池列表',
         '/方舟 卡池 <编号|名称> — 切换当前抽卡卡池',
-        '/方舟 卡池更新 — 从 PRTS 在线更新卡池数据',
+    ]
+    if config_data.get('pool_update_command_enable', False):
+        lines.append('/方舟 卡池更新 — 从 PRTS 在线更新卡池数据')
+    lines.extend([
         '/方舟 记录 [条数] — 查看最近抽卡记录',
         '/方舟 统计 — 查看寻访统计',
         '/方舟 box — 查看已获得的干员',
         '/方舟 干员 <名称> — 查询干员档案（属性/天赋/技能）',
         '/方舟 材料 <名称> — 查询干员培养材料（精英化/技能/专精）',
-        '/方舟 干员更新 — 从公开数据源在线更新干员数据',
+    ])
+    if config_data.get('operator_update_command_enable', False):
+        lines.append('/方舟 干员更新 — 从公开数据源在线更新干员数据')
+    lines.extend([
         '/方舟 公招 <标签...> — 公开招募标签组合计算',
         '/方舟 理智 <当前理智> [上限] — 计算理智回满时间',
         '/方舟 合成玉 [天数] — 估算可获得合成玉',
@@ -195,7 +237,7 @@ def build_help_text(pool: gacha.Pool) -> str:
         '/方舟 状态 — 查看当前卡池与保底进度',
         '/方舟 帮助 — 显示本帮助',
         f'当前卡池：{pool.name}（{gacha.rule_type_label(pool.rule_type)}）',
-    ]
+    ])
     up_lines = gacha.format_up_summary(pool)
     lines.extend(up_lines if up_lines else ['当前卡池无 UP 干员'])
     return '\n'.join(lines)
@@ -221,9 +263,10 @@ def build_status_text(state: dict, global_config: dict) -> str:
 
 def handle_help(plugin_event, Proc) -> None:
     """回复帮助文本。"""
+    global_config = storage.load_global_config()
     with storage.state_lock:
         state, _load_error = storage.load_user_state(Proc, plugin_event, gacha.default_pool())
-    utils.reply_message(plugin_event, build_help_text(get_state_pool(state)))
+    utils.reply_message(plugin_event, build_help_text(get_state_pool(state), global_config))
 
 
 def handle_status(plugin_event, Proc) -> None:
@@ -404,6 +447,12 @@ def refresh_pools(Proc) -> tuple[list, bool]:
     return pools, saved
 
 
+def refresh_pools_locked(Proc) -> tuple[list, bool]:
+    """带互斥锁的卡池刷新，供 WebUI 后台刷新等外部入口使用。"""
+    with _pool_update_lock:
+        return refresh_pools(Proc)
+
+
 def has_active_pool(now: float | None = None) -> bool:
     """当前卡池列表中是否有正处于开放期内的卡池。"""
     now = time.time() if now is None else now
@@ -412,16 +461,17 @@ def has_active_pool(now: float | None = None) -> bool:
 
 def check_and_update_pools(Proc, force: bool = False) -> None:
     """定时任务入口：force 或当前卡池已全部过期时，自动在线更新卡池数据（失败保留旧数据）。"""
-    if not force and has_active_pool():
-        utils.debug_log(Proc, '当前卡池数据仍在开放期内，跳过自动更新')
-        return
-    try:
-        pools, saved = refresh_pools(Proc)
-    except Exception as exception_object:
-        utils.error_log(Proc, f'自动更新卡池失败：{exception_object!r}')
-        return
-    note = '' if saved else '（写入文件失败，仅本次运行有效）'
-    utils.info_log(Proc, f'自动更新卡池完成：{len(pools)} 个开放卡池{note}')
+    with _pool_update_lock:
+        if not force and has_active_pool():
+            utils.debug_log(Proc, '当前卡池数据仍在开放期内，跳过自动更新')
+            return
+        try:
+            pools, saved = refresh_pools(Proc)
+        except Exception as exception_object:
+            utils.error_log(Proc, f'自动更新卡池失败：{exception_object!r}')
+            return
+        note = '' if saved else '（写入文件失败，仅本次运行有效）'
+        utils.info_log(Proc, f'自动更新卡池完成：{len(pools)} 个开放卡池{note}')
 
 
 def refresh_operators(Proc) -> tuple[dict, bool]:
@@ -432,32 +482,46 @@ def refresh_operators(Proc) -> tuple[dict, bool]:
     return entries, saved
 
 
+def refresh_operators_locked(Proc) -> tuple[dict, bool]:
+    """带互斥锁的干员数据刷新，供 WebUI 后台刷新等外部入口使用。"""
+    with _operator_update_lock:
+        return refresh_operators(Proc)
+
+
 def check_and_update_operators(Proc, force: bool = False) -> None:
     """定时任务入口：干员数据过期（默认 7 天）或 force 时联网重建（失败保留旧数据）。"""
-    if not force:
+    with _operator_update_lock:
+        if not force:
+            try:
+                generated_at = operators.operator_data_generated_at()
+            except Exception as exception_object:
+                utils.error_log(Proc, f'读取干员数据元信息失败：{exception_object!r}')
+                generated_at = 0
+            interval_seconds = max(1, int(config.operators_auto_update_days)) * 86400
+            age = time.time() - generated_at
+            if generated_at > 0 and 0 <= age < interval_seconds:
+                utils.debug_log(Proc, '干员数据仍在有效期内，跳过自动更新')
+                return
         try:
-            generated_at = operators.operator_data_generated_at()
+            entries, saved = refresh_operators(Proc)
         except Exception as exception_object:
-            utils.error_log(Proc, f'读取干员数据元信息失败：{exception_object!r}')
-            generated_at = 0
-        interval_seconds = max(1, int(config.operators_auto_update_days)) * 86400
-        age = time.time() - generated_at
-        if generated_at > 0 and 0 <= age < interval_seconds:
-            utils.debug_log(Proc, '干员数据仍在有效期内，跳过自动更新')
+            utils.error_log(Proc, f'自动更新干员数据失败：{exception_object!r}')
             return
-    try:
-        entries, saved = refresh_operators(Proc)
-    except Exception as exception_object:
-        utils.error_log(Proc, f'自动更新干员数据失败：{exception_object!r}')
-        return
-    note = '' if saved else '（写入文件失败，仅本次运行有效）'
-    utils.info_log(Proc, f'自动更新干员数据完成：{len(entries)} 名干员{note}')
+        note = '' if saved else '（写入文件失败，仅本次运行有效）'
+        utils.info_log(Proc, f'自动更新干员数据完成：{len(entries)} 名干员{note}')
+
+
+def _update_command_enabled(config_key: str) -> bool:
+    return bool(storage.load_global_config().get(config_key, False))
 
 
 def handle_operator_update(plugin_event, Proc) -> None:
     """在线更新干员数据：抓取公开数据源 → 热替换内存数据 → 写入用户数据目录。"""
+    if not _update_command_enabled('operator_update_command_enable'):
+        utils.reply_message(plugin_event, '干员更新指令未启用，请在 WebUI 设置中开启')
+        return
     try:
-        entries, saved = refresh_operators(Proc)
+        entries, saved = refresh_operators_locked(Proc)
     except Exception as exception_object:
         utils.error_log(Proc, f'干员数据更新失败：{exception_object!r}')
         utils.reply_message(plugin_event, f'干员数据更新失败：{exception_object}\n已保留原有干员数据')
@@ -470,8 +534,11 @@ def handle_operator_update(plugin_event, Proc) -> None:
 
 def handle_pool_update(plugin_event, Proc) -> None:
     """在线更新卡池数据：抓取公开数据源 → 替换内存卡池 → 写入用户数据目录。"""
+    if not _update_command_enabled('pool_update_command_enable'):
+        utils.reply_message(plugin_event, '卡池更新指令未启用，请在 WebUI 设置中开启')
+        return
     try:
-        pools, saved = refresh_pools(Proc)
+        pools, saved = refresh_pools_locked(Proc)
     except Exception as exception_object:
         utils.error_log(Proc, f'卡池更新失败：{exception_object!r}')
         utils.reply_message(plugin_event, f'卡池更新失败：{exception_object}\n已保留原有卡池数据')
@@ -579,7 +646,11 @@ def _resolve_operator(plugin_event, argument: str, usage_text: str) -> dict | No
     if not query:
         utils.reply_message(plugin_event, usage_text)
         return None
-    matches = operators.find_operators(query)
+    try:
+        matches = operators.find_operators(query)
+    except operators.OperatorDataUnavailable:
+        utils.reply_message(plugin_event, '干员数据尚未载入，正在自动同步；也可在 WebUI 缓存页手动刷新干员数据')
+        return None
     if not matches:
         utils.reply_message(plugin_event, f'没有找到干员：{query}\n请尝试完整名称、英文名或干员 ID')
         return None
@@ -638,7 +709,11 @@ def handle_recruit(plugin_event, Proc, argument: str) -> None:
     if len(tags) > 3:
         utils.reply_message(plugin_event, '公招最多同时选择 3 个标签，请减少后重试')
         return
-    result = operators.calculate_recruit(tags)
+    try:
+        result = operators.calculate_recruit(tags)
+    except operators.OperatorDataUnavailable:
+        utils.reply_message(plugin_event, '干员数据尚未载入，正在自动同步；也可在 WebUI 缓存页手动刷新干员数据')
+        return
     utils.reply_message(plugin_event, operators.format_recruit_result(result))
 
 
@@ -885,7 +960,11 @@ def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:
     if state is None:
         utils.reply_message(plugin_event, '还没有进行中的猜干员游戏，发送 /方舟 猜干员 开始')
         return None, None
-    normalized = guess.normalize_state(state)
+    try:
+        normalized = guess.normalize_state(state)
+    except operators.OperatorDataUnavailable:
+        utils.reply_message(plugin_event, '干员数据尚未载入，正在自动同步；也可在 WebUI 缓存页手动刷新干员数据')
+        return None, None
     if normalized is None:
         storage.clear_guess_state(Proc, plugin_event)
         utils.reply_message(plugin_event, '猜干员进度已失效，请发送 /方舟 猜干员 重新开始')
@@ -902,7 +981,11 @@ def handle_guess(plugin_event, Proc, argument: str) -> None:
     """猜干员小游戏：无参数开始、提示、放弃或提交答案。"""
     raw = utils.safe_str(argument).strip()
     if not raw:
-        state = guess.start_game()
+        try:
+            state = guess.start_game()
+        except operators.OperatorDataUnavailable:
+            utils.reply_message(plugin_event, '干员数据尚未载入，正在自动同步；也可在 WebUI 缓存页手动刷新干员数据')
+            return
         if not storage.save_guess_state(Proc, plugin_event, state):
             utils.reply_message(plugin_event, '保存猜干员进度失败，请查看日志')
             return

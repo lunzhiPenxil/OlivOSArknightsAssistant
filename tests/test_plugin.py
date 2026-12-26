@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -38,23 +39,25 @@ def test_manifest_is_clean_utf8_json():
     assert manifest['name']
     assert manifest['support']
     assert 'menu_config' not in manifest
-    assert 'webui_config' not in manifest
+    assert isinstance(manifest['webui_config'], list)
+    assert manifest['webui_config'][0]['type'] == 'iframe'
+    assert manifest['webui_config'][0]['path'] == 'webui/index.html'
+    assert isinstance(manifest['webui_config'][0]['title'], str)
 
 
-def test_plugin_ships_no_optional_ui():
+def test_plugin_ships_webui_and_builtin_assets():
     assert not (PLUGIN_ROOT / 'gui.py').exists()
-    assert not (PLUGIN_ROOT / 'webui.py').exists()
-    assert not (PLUGIN_ROOT / 'webui').exists()
+    assert (PLUGIN_ROOT / 'webui.py').is_file()
+    assert (PLUGIN_ROOT / 'webui' / 'index.html').is_file()
     assert (PLUGIN_ROOT / 'data' / 'pools.json').is_file()
 
 
 def test_event_callbacks_exposed():
-    for name in ('init', 'init_after', 'private_message', 'group_message', 'save'):
+    for name in ('init', 'init_after', 'private_message', 'group_message', 'save', 'menu'):
         assert callable(getattr(plugin_main.Event, name, None))
 
 
 def test_event_does_not_expose_unneeded_callbacks():
-    assert not hasattr(plugin_main.Event, 'menu')
     assert not hasattr(plugin_main.Event, 'poke')
 
 
@@ -357,8 +360,63 @@ def test_history_commands_when_empty_and_invalid():
     assert '用法' in bad_event.replies[-1]
 
 
+def _set_update_command_switches(pool_enable=False, operator_enable=False):
+    config_data = storage.load_global_config()
+    config_data['pool_update_command_enable'] = pool_enable
+    config_data['operator_update_command_enable'] = operator_enable
+    assert storage.save_global_config(config_data) is True
+
+
+def test_update_commands_disabled_by_default_and_help_hidden(monkeypatch):
+    proc = FakeProc()
+    storage.ensure_data_dir()
+    storage.ensure_global_config()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('更新指令未开启时不应触发网络')
+
+    monkeypatch.setattr(pools_update, 'fetch_active_pools', forbidden)
+    monkeypatch.setattr(operators_update, 'fetch_operator_payload', forbidden)
+
+    help_event = FakeEvent(message='/方舟 帮助')
+    plugin_main.Event.private_message(help_event, proc)
+    help_text = help_event.replies[-1]
+    assert '卡池更新' not in help_text
+    assert '干员更新' not in help_text
+
+    for message_text, expected in (
+        ('/方舟 卡池更新', '卡池更新指令未启用'),
+        ('/方舟 更新卡池', '卡池更新指令未启用'),
+        ('/方舟 卡池 更新', '卡池更新指令未启用'),
+        ('/方舟 干员更新', '干员更新指令未启用'),
+        ('/方舟 更新干员', '干员更新指令未启用'),
+    ):
+        event = FakeEvent(message=message_text)
+        plugin_main.Event.private_message(event, proc)
+        assert expected in event.replies[-1]
+
+    _set_update_command_switches(pool_enable=True, operator_enable=False)
+    help_event = FakeEvent(message='/方舟 帮助')
+    plugin_main.Event.private_message(help_event, proc)
+    assert '/方舟 卡池更新' in help_event.replies[-1]
+    assert '/方舟 干员更新' not in help_event.replies[-1]
+    disabled_operator = FakeEvent(message='/方舟 干员更新')
+    plugin_main.Event.private_message(disabled_operator, proc)
+    assert '干员更新指令未启用' in disabled_operator.replies[-1]
+
+    _set_update_command_switches(pool_enable=False, operator_enable=True)
+    help_event = FakeEvent(message='/方舟 帮助')
+    plugin_main.Event.private_message(help_event, proc)
+    assert '/方舟 卡池更新' not in help_event.replies[-1]
+    assert '/方舟 干员更新' in help_event.replies[-1]
+    disabled_pool = FakeEvent(message='/方舟 卡池更新')
+    plugin_main.Event.private_message(disabled_pool, proc)
+    assert '卡池更新指令未启用' in disabled_pool.replies[-1]
+
+
 def test_pool_update_command_success(monkeypatch):
     proc = FakeProc()
+    _set_update_command_switches(pool_enable=True)
     new_pool = {
         'pool_id': 'TEST_UPDATE',
         'name': '更新测试池',
@@ -382,6 +440,8 @@ def test_pool_update_command_success(monkeypatch):
 
 
 def test_pool_update_command_failure(monkeypatch):
+    _set_update_command_switches(pool_enable=True)
+
     def broken(timeout=None):
         raise RuntimeError('网络错误')
 
@@ -502,6 +562,62 @@ def test_check_and_update_pools_force_and_failure(monkeypatch):
         assert gacha.default_pool().pool_id == 'ACTIVE2'
     finally:
         gacha.load_builtin_pools()
+
+
+def test_init_starts_background_updates(background_update_stub):
+    proc = FakeProc()
+    plugin_main.Event.init(FakeEvent(), proc)
+    assert background_update_stub['calls'] == [proc]
+
+
+def test_start_background_updates_is_async_and_non_blocking(monkeypatch, background_update_stub):
+    proc = FakeProc()
+    started = []
+    finished = []
+    release = threading.Event()
+
+    def fake_pool_update(p):
+        started.append('pool')
+        release.wait(2)
+        finished.append('pool')
+
+    def fake_operator_update(p):
+        started.append('operator')
+        release.wait(2)
+        finished.append('operator')
+
+    monkeypatch.setattr(message, 'check_and_update_pools', fake_pool_update)
+    monkeypatch.setattr(message, 'check_and_update_operators', fake_operator_update)
+    begin = time.monotonic()
+    threads = background_update_stub['original'](proc)
+    elapsed = time.monotonic() - begin
+    try:
+        assert elapsed < 0.5
+        deadline = time.monotonic() + 2
+        while len(started) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert sorted(started) == ['operator', 'pool']
+        assert len(threads) == 2
+        assert all(thread.daemon for thread in threads)
+        assert finished == []
+        release.set()
+        for thread in threads:
+            thread.join(2)
+        assert sorted(finished) == ['operator', 'pool']
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(2)
+
+
+def test_background_update_task_logs_exception():
+    proc = FakeProc()
+
+    def failing_target():
+        raise RuntimeError('boom')
+
+    message._run_update_task(proc, 'test_task', failing_target)
+    assert any('后台更新任务 test_task 异常' in text for _, text in proc.logs)
 
 
 def test_scheduled_tasks_declared_when_schedule_api_available():
@@ -1089,9 +1205,58 @@ def test_check_and_update_operators(monkeypatch):
         operators.load_builtin_operators()
 
 
+def test_plugin_without_builtin_data_waits_for_sync(monkeypatch):
+    proc = FakeProc()
+    original_text = operators._RAW_TEXT
+    try:
+        operators._RAW_TEXT = ''
+        operators._OPERATORS = None
+        plugin_main.Event.init(FakeEvent(), proc)
+        assert operators.has_operator_data() is False
+        assert any('等待在线同步' in text for _, text in proc.logs)
+
+        for command in ('/方舟 干员 阿米娅', '/方舟 公招 输出', '/方舟 猜干员'):
+            event = FakeEvent(message=command)
+            plugin_main.Event.private_message(event, proc)
+            assert '干员数据尚未载入' in event.replies[-1]
+
+        event = FakeEvent(message='/方舟 猜干员')
+        storage.save_guess_state(proc, event, {'char_id': 'char_002_amiya', 'guesses': 0, 'hints': 0})
+        event = FakeEvent(message='/方舟 猜干员 提示')
+        plugin_main.Event.private_message(event, proc)
+        assert '干员数据尚未载入' in event.replies[-1]
+
+        payload = {
+            'version': 1,
+            'generated_at': int(time.time()),
+            'source': 'test',
+            'operators': {
+                'char_002_amiya': {
+                    'char_id': 'char_002_amiya',
+                    'name': '阿米娅',
+                    'rarity': 5,
+                    'profession': '术师',
+                }
+            },
+        }
+        monkeypatch.setattr(operators_update, 'fetch_operator_payload', lambda: copy.deepcopy(payload))
+        message.check_and_update_operators(proc)
+        assert operators.has_operator_data() is True
+        assert Path(storage.get_user_operators_path()).is_file()
+
+        event = FakeEvent(message='/方舟 干员 阿米娅')
+        plugin_main.Event.private_message(event, proc)
+        assert '【阿米娅】★★★★★ 术师' in event.replies[-1]
+    finally:
+        operators._RAW_TEXT = original_text
+        operators._OPERATORS = None
+        operators.load_builtin_operators()
+
+
 def test_operator_update_command(monkeypatch):
     proc = FakeProc()
     plugin_main.Event.init(FakeEvent(), proc)
+    _set_update_command_switches(operator_enable=True)
     updated_payload = _amiya_operator_payload('命令更新版阿米娅', int(time.time()))
     monkeypatch.setattr(
         operators_update,

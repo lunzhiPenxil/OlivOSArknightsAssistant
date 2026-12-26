@@ -76,8 +76,9 @@ def load_global_config() -> dict[str, Any]:
     output_mode = raw.get('default_output_mode')
     if output_mode in (config.output_mode_image, config.output_mode_text):
         normalized['default_output_mode'] = output_mode
-    if isinstance(raw.get('avatar_enable'), bool):
-        normalized['avatar_enable'] = raw['avatar_enable']
+    for bool_key in ('avatar_enable', 'pool_update_command_enable', 'operator_update_command_enable'):
+        if isinstance(raw.get(bool_key), bool):
+            normalized[bool_key] = raw[bool_key]
     return normalized
 
 

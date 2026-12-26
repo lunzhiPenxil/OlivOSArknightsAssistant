@@ -68,3 +68,19 @@ def isolated_installation(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for name in ('OLIVOS_WEBUI_HOST', 'OLIVOS_WEBUI_PORT'):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def background_update_stub(monkeypatch):
+    """测试中默认不启动真实的后台更新线程；需要测试异步启动时使用返回的 original。"""
+    import OlivOSArknightsAssistant.message as message
+
+    original = message.start_background_updates
+    calls = []
+
+    def stub(Proc):
+        calls.append(Proc)
+        return []
+
+    monkeypatch.setattr(message, 'start_background_updates', stub)
+    return {'calls': calls, 'original': original}

@@ -2,9 +2,6 @@ name: CI
 
 on:
   workflow_dispatch:
-  schedule:
-    # 每天 UTC 20:00（北京时间次日 04:00）定期重建干员数据、测试并打包最新 OPK
-    - cron: '0 20 * * *'
   push:
     branches: [ main ]
     tags:
@@ -73,13 +70,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e "./.ci/OlivOS[test]"
           python -m pip install requests
-      - name: Generate operator data
+      - name: Generate operator data for tests
         run: python scripts/build_operators.py
-      - name: Upload generated operator data
-        uses: actions/upload-artifact@v4
-        with:
-          name: operator-data
-          path: OlivOSArknightsAssistant/data/operators.json
       - name: Run tests with line and branch coverage
         run: |
           mkdir -p test-results
@@ -114,11 +106,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Download generated operator data
-        uses: actions/download-artifact@v4
-        with:
-          name: operator-data
-          path: OlivOSArknightsAssistant/data
       - name: Pack
         run: |
           if [ ! "$PACK_NAME" ]; then

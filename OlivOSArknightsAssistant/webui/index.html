@@ -1,0 +1,1161 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>明日方舟助手 · 设置与缓存</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5f7fa;
+        --panel: #ffffff;
+        --text: #20252b;
+        --muted: #66707c;
+        --line: #dce1e6;
+        --brand: #006c98;
+        --brand-soft: #e6f4fb;
+        --button: #edf7fc;
+        --hover: #dfeff7;
+        --ok: #1e7e46;
+        --ok-bg: #e8f6ee;
+        --warn: #9a6200;
+        --warn-bg: #fff5db;
+        --error: #b82c35;
+        --error-bg: #fdecee;
+        --code: #f0f3f6;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1b1e22;
+          --panel: #22262b;
+          --text: #eaedf0;
+          --muted: #aab1ba;
+          --line: #3b4047;
+          --brand: #63cfff;
+          --brand-soft: #17313d;
+          --button: #183442;
+          --hover: #214657;
+          --ok: #7fe0a4;
+          --ok-bg: #183526;
+          --warn: #ffd479;
+          --warn-bg: #3a2f15;
+          --error: #ff9296;
+          --error-bg: #3d2024;
+          --code: #2b3036;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        letter-spacing: 0;
+        font: 14px/1.6 system-ui, 'Microsoft YaHei', sans-serif;
+      }
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 20px;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 21px;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+      }
+      h3 {
+        margin: 14px 0 8px;
+        font-size: 14px;
+      }
+      .sub,
+      .muted,
+      .hint {
+        color: var(--muted);
+      }
+      .sub {
+        margin: 2px 0 0;
+        font-size: 13px;
+      }
+      .hint {
+        margin: 10px 0 0;
+        font-size: 12px;
+      }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: var(--text);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 7px 11px;
+        background: var(--panel);
+      }
+      button {
+        color: var(--brand);
+        background: var(--button);
+        cursor: pointer;
+        transition: background-color 120ms ease;
+      }
+      button:hover:not(:disabled) {
+        background: var(--hover);
+      }
+      button.primary {
+        color: #fff;
+        background: var(--brand);
+        border-color: var(--brand);
+      }
+      button.primary:hover:not(:disabled) {
+        filter: brightness(1.08);
+        background: var(--brand);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      select,
+      input[type='search'] {
+        min-width: 0;
+      }
+      :focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 2px;
+      }
+      .tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 16px;
+      }
+      .tab {
+        border: none;
+        border-bottom: 2px solid transparent;
+        border-radius: 6px 6px 0 0;
+        background: transparent;
+        color: var(--muted);
+        padding: 8px 14px;
+      }
+      .tab.active {
+        color: var(--brand);
+        border-bottom-color: var(--brand);
+        background: var(--brand-soft);
+        font-weight: 600;
+      }
+      .panel {
+        display: none;
+      }
+      .panel.active {
+        display: block;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px;
+        margin-bottom: 14px;
+      }
+      .field {
+        display: grid;
+        gap: 6px;
+        max-width: 480px;
+        margin-bottom: 14px;
+      }
+      .field > span {
+        font-weight: 600;
+      }
+      .checkbox,
+      .inline {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+      }
+      .checkbox {
+        margin-bottom: 14px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px;
+      }
+      .stat {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+        background: var(--bg);
+      }
+      .stat .label {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .stat .value {
+        margin: 4px 0;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .stat .detail {
+        color: var(--muted);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .refresh-status {
+        display: grid;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .status-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 9px 11px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--line);
+        background: var(--code);
+        color: var(--muted);
+      }
+      .badge.ok {
+        color: var(--ok);
+        background: var(--ok-bg);
+        border-color: transparent;
+      }
+      .badge.warn {
+        color: var(--warn);
+        background: var(--warn-bg);
+        border-color: transparent;
+      }
+      .badge.error {
+        color: var(--error);
+        background: var(--error-bg);
+        border-color: transparent;
+      }
+      .badge.brand {
+        color: var(--brand);
+        background: var(--brand-soft);
+        border-color: transparent;
+      }
+      .stat-error {
+        color: var(--error);
+      }
+      .stat-ok {
+        color: var(--ok);
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .toolbar h2 {
+        margin: 0;
+        margin-right: auto;
+      }
+      .toolbar input[type='search'] {
+        flex: 1 1 220px;
+        max-width: 360px;
+      }
+      .table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        margin-top: 8px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+      th {
+        color: var(--muted);
+        font-weight: 600;
+        background: var(--bg);
+        white-space: nowrap;
+      }
+      td.num {
+        text-align: right;
+        white-space: nowrap;
+      }
+      td.path,
+      td.mono {
+        font-family: ui-monospace, CFMono, Consolas, monospace;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .pool-list {
+        display: grid;
+        gap: 10px;
+        margin-top: 10px;
+      }
+      .pool-card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+        background: var(--bg);
+      }
+      .pool-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
+      .pool-name {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .pool-id {
+        color: var(--muted);
+        font-family: ui-monospace, CFMono, Consolas, monospace;
+        font-size: 12px;
+      }
+      .pool-time {
+        color: var(--muted);
+        font-size: 12px;
+        margin-bottom: 6px;
+      }
+      .up-line {
+        margin: 2px 0;
+      }
+      .empty {
+        color: var(--muted);
+        padding: 14px;
+        text-align: center;
+      }
+      .hidden {
+        display: none !important;
+      }
+      details {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-top: 10px;
+        background: var(--bg);
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .toast {
+        position: sticky;
+        top: 8px;
+        z-index: 10;
+        margin-bottom: 10px;
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        display: none;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .toast.show {
+        display: block;
+      }
+      .toast.error {
+        color: var(--error);
+        background: var(--error-bg);
+        border-color: transparent;
+      }
+      .toast.ok {
+        color: var(--ok);
+        background: var(--ok-bg);
+        border-color: transparent;
+      }
+      code {
+        font-family: ui-monospace, CFMono, Consolas, monospace;
+        font-size: 12px;
+        background: var(--code);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      @media (max-width: 640px) {
+        main {
+          padding: 12px;
+        }
+        .header-actions {
+          width: 100%;
+          justify-content: space-between;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        button {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>明日方舟助手</h1>
+          <p class="sub">设置管理 · 缓存浏览 · 手动刷新</p>
+        </div>
+        <div class="header-actions">
+          <span id="updated" class="muted"></span>
+          <button id="reload-state" type="button">刷新页面数据</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <nav class="tabs" role="tablist" aria-label="功能分区">
+        <button class="tab active" type="button" data-tab="settings" role="tab">设置</button>
+        <button class="tab" type="button" data-tab="cache" role="tab">缓存与刷新</button>
+        <button class="tab" type="button" data-tab="pools" role="tab">卡池数据</button>
+        <button class="tab" type="button" data-tab="operators" role="tab">干员数据</button>
+        <button class="tab" type="button" data-tab="images" role="tab">图片缓存</button>
+      </nav>
+
+      <section id="panel-settings" class="panel active">
+        <div class="card">
+          <h2>全局设置</h2>
+          <form id="settings-form">
+            <label class="field">
+              <span>默认输出模式</span>
+              <select id="default-output-mode">
+                <option value="image">图片模式（原版寻访结果图）</option>
+                <option value="text">纯文字模式</option>
+              </select>
+            </label>
+            <label class="checkbox">
+              <input id="avatar-enable" type="checkbox" />
+              <span>图片模式使用干员头像（关闭后使用纯色卡片且不联网下载头像）</span>
+            </label>
+            <label class="checkbox">
+              <input id="pool-update-enable" type="checkbox" />
+              <span>启用在线更新指令：<code>/方舟 卡池更新</code>（默认关闭）</span>
+            </label>
+            <label class="checkbox">
+              <input id="operator-update-enable" type="checkbox" />
+              <span>启用在线更新指令：<code>/方舟 干员更新</code>（默认关闭）</span>
+            </label>
+            <div class="actions">
+              <button id="save-settings" class="primary" type="submit">保存设置</button>
+              <button id="reset-settings" type="button">恢复默认值</button>
+            </div>
+          </form>
+          <p class="hint">
+            指令后加“图片”或“文字”可临时覆盖默认输出模式；头像开关仅影响图片模式。在线更新指令开关默认关闭，关闭时帮助中不显示且指令不可用；开启后可在帮助中看到并使用。WebUI 的缓存刷新按钮不受这两个开关影响。
+          </p>
+        </div>
+      </section>
+
+      <section id="panel-cache" class="panel">
+        <div class="card">
+          <h2>缓存状态与手动刷新</h2>
+          <div id="cache-cards" class="stats"></div>
+          <div class="actions">
+            <button type="button" data-refresh="pools">刷新卡池数据</button>
+            <button type="button" data-refresh="operators">刷新干员数据</button>
+            <button type="button" class="primary" data-refresh="all">全部刷新</button>
+          </div>
+          <div id="refresh-status" class="refresh-status"></div>
+          <p class="hint">
+            手动刷新在后台线程执行，不阻塞插件其他事件；干员数据刷新需下载约 30MB 数据表与 PRTS 元数据，耗时取决于当前网络。
+          </p>
+        </div>
+        <div class="card">
+          <h2>插件数据文件</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>文件</th>
+                  <th>相对路径</th>
+                  <th>状态</th>
+                  <th>大小</th>
+                  <th>修改时间</th>
+                </tr>
+              </thead>
+              <tbody id="files-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-pools" class="panel">
+        <div class="card">
+          <h2>当前卡池缓存</h2>
+          <div id="pool-meta" class="muted"></div>
+          <div id="pools-list" class="pool-list"></div>
+        </div>
+      </section>
+
+      <section id="panel-operators" class="panel">
+        <div class="card">
+          <div class="toolbar">
+            <h2>干员数据缓存</h2>
+            <input id="operator-search" type="search" placeholder="搜索名称 / ID / 职业 / 阵营" autocomplete="off" />
+            <select id="operator-rarity-filter" aria-label="按星级筛选">
+              <option value="">全部星级</option>
+              <option value="6">6★</option>
+              <option value="5">5★</option>
+              <option value="4">4★</option>
+              <option value="3">3★</option>
+              <option value="2">2★</option>
+              <option value="1">1★</option>
+            </select>
+            <label class="inline"><input id="operator-recruit-only" type="checkbox" /><span>仅公招可出</span></label>
+          </div>
+          <div id="operator-meta" class="muted"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>星级</th>
+                  <th>职业 / 子职业</th>
+                  <th>阵营</th>
+                  <th>公招</th>
+                  <th>ID</th>
+                </tr>
+              </thead>
+              <tbody id="operators-body"></tbody>
+            </table>
+          </div>
+          <p id="operators-empty" class="empty hidden"></p>
+        </div>
+      </section>
+
+      <section id="panel-images" class="panel">
+        <div class="card">
+          <h2>图片缓存</h2>
+          <div id="image-stats" class="stats"></div>
+          <details open>
+            <summary>头像缓存</summary>
+            <div id="avatar-meta" class="muted"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>文件名</th>
+                    <th>干员</th>
+                    <th>大小</th>
+                    <th>修改时间</th>
+                  </tr>
+                </thead>
+                <tbody id="avatar-body"></tbody>
+              </table>
+            </div>
+          </details>
+          <details>
+            <summary>单抽立绘缓存</summary>
+            <div id="art-meta" class="muted"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>文件名</th>
+                    <th>干员</th>
+                    <th>大小</th>
+                    <th>修改时间</th>
+                  </tr>
+                </thead>
+                <tbody id="art-body"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      'use strict';
+
+      const EVENTS = {
+        state: 'OlivOSArknightsAssistant_WebUI_State',
+        saveSettings: 'OlivOSArknightsAssistant_WebUI_SaveSettings',
+        refresh: 'OlivOSArknightsAssistant_WebUI_Refresh',
+        browse: 'OlivOSArknightsAssistant_WebUI_Browse',
+      };
+
+      const pending = new Map();
+      let sequence = 0;
+      let currentState = null;
+      let operatorsRows = null;
+      let operatorsLoading = false;
+      let visible = true;
+      let pollTimer = null;
+      let toastTimer = null;
+      let activeTab = 'settings';
+
+      function $(id) {
+        return document.getElementById(id);
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+          '&': '&amp;',
+          '<': '&lt;',
+          '>': '&gt;',
+          '"': '&quot;',
+          "'": '&#39;',
+        })[ch]);
+      }
+
+      function formatBytes(bytes) {
+        const value = Number(bytes) || 0;
+        if (value < 1024) return `${value} B`;
+        if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+        return `${(value / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
+      function formatPercent(rate) {
+        return `${Number((Number(rate || 0) * 100).toFixed(1))}%`;
+      }
+
+      function showToast(message, kind = 'ok') {
+        const node = $('toast');
+        node.textContent = message;
+        node.className = `toast show ${kind === 'error' ? 'error' : 'ok'}`;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          node.className = 'toast';
+        }, 4500);
+      }
+
+      function request(eventName, payload = {}, timeoutMs = 15000) {
+        return new Promise((resolve, reject) => {
+          if (window.parent === window) {
+            reject(new Error('请从 OlivOS WebUI 的插件页面入口打开。'));
+            return;
+          }
+          const requestId = `${Date.now()}-${++sequence}`;
+          const timer = setTimeout(() => {
+            pending.delete(requestId);
+            reject(new Error('请求超时，请稍后重试。'));
+          }, timeoutMs);
+          pending.set(requestId, { resolve, reject, timer });
+          try {
+            window.parent.postMessage(
+              {
+                type: 'olivos:plugin_event',
+                event: eventName,
+                request_id: requestId,
+                payload,
+              },
+              '*',
+            );
+          } catch (error) {
+            clearTimeout(timer);
+            pending.delete(requestId);
+            reject(new Error(`发送请求失败：${error}`));
+          }
+        });
+      }
+
+      window.addEventListener('message', (event) => {
+        if (event.source !== window.parent) return;
+        const data = event.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'olivos:plugin_visibility') {
+          visible = Boolean(data.visible);
+          if (visible) {
+            loadState(true);
+            updatePolling();
+          }
+          return;
+        }
+        if (data.type !== 'olivos:plugin_reply') return;
+        const entry = pending.get(data.request_id);
+        if (!entry) return;
+        pending.delete(data.request_id);
+        clearTimeout(entry.timer);
+        if (typeof data.error === 'string') {
+          entry.reject(new Error(data.error));
+          return;
+        }
+        const payload = data.payload;
+        if (!payload || typeof payload !== 'object') {
+          entry.reject(new Error('插件返回了无效的数据。'));
+          return;
+        }
+        entry.resolve(payload);
+      });
+
+      function anyRefreshRunning(state) {
+        if (!state || !state.refresh) return false;
+        return Boolean(state.refresh.pools?.running || state.refresh.operators?.running);
+      }
+
+      function updatePolling() {
+        const running = visible && anyRefreshRunning(currentState);
+        if (running && !pollTimer) {
+          pollTimer = setInterval(pollRefresh, 900);
+        } else if (!running && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+
+      async function pollRefresh() {
+        if (!visible) return;
+        const wasRunning = anyRefreshRunning(currentState);
+        try {
+          const state = await request(EVENTS.state, {}, 12000);
+          if (!state || state.ok !== true) return;
+          currentState = state;
+          renderAll(state, true);
+          updatePolling();
+          if (wasRunning && !anyRefreshRunning(state)) {
+            operatorsRows = null;
+            await loadOperators();
+          }
+        } catch (_error) {
+          // 轮询失败不重复弹错，下一次继续尝试
+        }
+      }
+
+      async function loadState(showError = true, preserveSettings = false) {
+        try {
+          const state = await request(EVENTS.state, {}, 15000);
+          if (!state || state.ok !== true) {
+            throw new Error(state?.error || '读取插件状态失败');
+          }
+          currentState = state;
+          renderAll(state, preserveSettings);
+          updatePolling();
+          return state;
+        } catch (error) {
+          if (showError) showToast(error.message, 'error');
+          return null;
+        }
+      }
+
+      function renderAll(state, preserveSettings) {
+        $('updated').textContent = state.updated_text ? `更新于 ${state.updated_text}` : '';
+        if (!preserveSettings) renderSettings(state.settings);
+        renderCacheCards(state);
+        renderRefreshStatus(state);
+        renderFiles(state.files || []);
+        renderPools(state);
+        renderOperatorMeta(state.operator_cache);
+        renderImages(state.image_cache);
+      }
+
+      function renderSettings(settings) {
+        if (!settings) return;
+        $('default-output-mode').value = settings.default_output_mode === 'text' ? 'text' : 'image';
+        $('avatar-enable').checked = Boolean(settings.avatar_enable);
+        $('pool-update-enable').checked = Boolean(settings.pool_update_command_enable);
+        $('operator-update-enable').checked = Boolean(settings.operator_update_command_enable);
+      }
+
+      function renderCacheCards(state) {
+        const operatorCache = state.operator_cache || {};
+        const poolCache = state.pool_cache || {};
+        const imageCache = state.image_cache || {};
+        const avatar = imageCache.avatar || {};
+        const art = imageCache.art || {};
+        const files = state.files || [];
+        const dbFiles = files.filter((item) => item.label.endsWith('数据库'));
+        const dbSize = dbFiles.reduce((total, item) => total + (Number(item.size) || 0), 0);
+        const activePools = (state.pools || []).filter((pool) => pool.active).length;
+        const poolFile = poolCache.cache_file || {};
+        const operatorFile = operatorCache.cache_file || {};
+
+        const cards = [
+          {
+            label: '卡池数据',
+            value: `${(state.pools || []).length} 个卡池（${activePools} 个进行中）`,
+            detail: [
+              `来源：${poolCache.source || '未知'}`,
+              poolFile.exists
+                ? `缓存文件：${formatBytes(poolFile.size)} · ${poolFile.mtime_text || '-'}`
+                : '当前使用内置快照',
+            ].join('；'),
+          },
+          {
+            label: '干员数据',
+            value: operatorCache.available
+              ? `${operatorCache.count} 名干员 · 公招 ${operatorCache.recruit_count} 名`
+              : '尚未载入',
+            detail: operatorCache.available
+              ? `生成时间：${operatorCache.generated_text || '-'}；${operatorCache.builtin ? '内置快照' : '网络同步缓存'}；文件 ${formatBytes(operatorFile.size)}`
+              : '请点击“刷新干员数据”或通过指令 /方舟 干员更新 同步',
+          },
+          {
+            label: '图片缓存',
+            value: `头像 ${avatar.count || 0} 个 · 立绘 ${art.count || 0} 个`,
+            detail: `占用 ${formatBytes((avatar.total_size || 0) + (art.total_size || 0))}`,
+          },
+          {
+            label: '数据库文件',
+            value: `${dbFiles.length} 个文件 · ${formatBytes(dbSize)}`,
+            detail: dbFiles.map((item) => `${item.label} ${item.exists ? formatBytes(item.size) : '未创建'}`).join('；'),
+          },
+        ];
+
+        $('cache-cards').innerHTML = cards.map((card) => `
+          <div class="stat">
+            <div class="label">${escapeHtml(card.label)}</div>
+            <div class="value">${escapeHtml(card.value)}</div>
+            <div class="detail">${escapeHtml(card.detail)}</div>
+          </div>
+        `).join('');
+      }
+
+      function renderRefreshStatus(state) {
+        const labels = { pools: '卡池数据', operators: '干员数据' };
+        const refresh = state.refresh || {};
+        const lines = ['pools', 'operators'].map((target) => {
+          const status = refresh[target] || {};
+          let badge = 'badge';
+          let badgeText = '空闲';
+          let detail = '尚未通过 WebUI 手动刷新';
+          if (status.running) {
+            badge = 'badge warn';
+            badgeText = '刷新中';
+            detail = status.message || '正在刷新…';
+          } else if (status.ok === true) {
+            badge = 'badge ok';
+            badgeText = '成功';
+            detail = status.message || '刷新完成';
+          } else if (status.ok === false) {
+            badge = 'badge error';
+            badgeText = '失败';
+            detail = status.message || '刷新失败';
+          }
+          const timeText = status.finished_at
+            ? new Date(status.finished_at * 1000).toLocaleTimeString('zh-CN', { hour12: false })
+            : '';
+          return `
+            <div class="status-line">
+              <span class="${badge}">${escapeHtml(badgeText)}</span>
+              <strong>${escapeHtml(labels[target])}</strong>
+              <span>${escapeHtml(detail)}</span>
+              ${timeText ? `<span class="muted">${escapeHtml(timeText)}</span>` : ''}
+            </div>
+          `;
+        });
+        $('refresh-status').innerHTML = lines.join('');
+
+        document.querySelectorAll('[data-refresh]').forEach((button) => {
+          const target = button.dataset.refresh;
+          const poolsRunning = Boolean(refresh.pools?.running);
+          const operatorsRunning = Boolean(refresh.operators?.running);
+          if (target === 'pools') button.disabled = poolsRunning;
+          else if (target === 'operators') button.disabled = operatorsRunning;
+          else button.disabled = poolsRunning && operatorsRunning;
+        });
+      }
+
+      function renderFiles(files) {
+        const rows = files.map((item) => `
+          <tr>
+            <td>${escapeHtml(item.label)}</td>
+            <td class="path">${escapeHtml(item.path)}</td>
+            <td>${item.exists ? '<span class="badge ok">存在</span>' : '<span class="badge">缺失</span>'}</td>
+            <td class="num">${item.exists ? escapeHtml(formatBytes(item.size)) : '-'}</td>
+            <td>${escapeHtml(item.mtime_text || '-')}</td>
+          </tr>
+        `);
+        $('files-body').innerHTML = rows.join('');
+      }
+
+      function renderPools(state) {
+        const poolCache = state.pool_cache || {};
+        const file = poolCache.cache_file || {};
+        const sourceText = file.exists
+          ? `来源：${poolCache.source} · ${file.path}（${formatBytes(file.size)}，更新于 ${file.mtime_text || '-'}）`
+          : `来源：${poolCache.source || '内置快照'}`;
+        $('pool-meta').textContent = `${sourceText}；共 ${(state.pools || []).length} 个卡池`;
+        const pools = state.pools || [];
+        if (!pools.length) {
+          $('pools-list').innerHTML = '<p class="empty">没有可用的卡池数据</p>';
+          return;
+        }
+        $('pools-list').innerHTML = pools.map((pool) => {
+          const statusBadge = pool.active
+            ? '<span class="badge ok">进行中</span>'
+            : '<span class="badge">未开始 / 已结束</span>';
+          const upLines = (pool.up || []).length
+            ? pool.up.map((bucket) => `
+                <div class="up-line">
+                  <span class="badge brand">${escapeHtml(`${bucket.rarity}★ UP`)}</span>
+                  ${escapeHtml((bucket.names || []).join('、'))}
+                  <span class="muted">（${escapeHtml(formatPercent(bucket.rate))}）</span>
+                </div>
+              `).join('')
+            : '<div class="muted">无 UP 干员信息</div>';
+          const counts = Object.entries(pool.operator_counts || {})
+            .map(([rarity, count]) => `<span class="badge">${escapeHtml(`${rarity}★ ${count}`)}</span>`)
+            .join(' ');
+          return `
+            <div class="pool-card">
+              <div class="pool-head">
+                <span class="pool-name">${escapeHtml(pool.name)}</span>
+                <span class="badge brand">${escapeHtml(pool.rule_label || pool.rule_type || '')}</span>
+                ${statusBadge}
+                <span class="pool-id">${escapeHtml(pool.pool_id)}</span>
+              </div>
+              <div class="pool-time">${escapeHtml(pool.open_text || '-')} ~ ${escapeHtml(pool.end_text || '-')}</div>
+              ${upLines}
+              <div style="margin-top: 6px">${counts || '<span class="muted">无可用干员计数</span>'}</div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function renderOperatorMeta(operatorCache) {
+        if (!operatorCache) {
+          $('operator-meta').textContent = '';
+          return;
+        }
+        if (!operatorCache.available) {
+          $('operator-meta').innerHTML = '<span class="stat-error">干员数据尚未载入，请在“缓存与刷新”页刷新干员数据。</span>';
+          return;
+        }
+        const file = operatorCache.cache_file || {};
+        $('operator-meta').textContent = [
+          `共 ${operatorCache.count} 名干员，其中公招 ${operatorCache.recruit_count} 名`,
+          `生成时间：${operatorCache.generated_text || '-'}`,
+          `来源：${operatorCache.builtin ? '内置快照' : '网络同步缓存'}`,
+          file.exists ? `缓存文件 ${formatBytes(file.size)}（${file.mtime_text || '-'}）` : '尚无用户缓存文件',
+        ].join('；');
+      }
+
+      function renderImageTable(target, cache) {
+        const metaNode = $(`${target}-meta`);
+        const bodyNode = $(`${target}-body`);
+        const data = cache || {};
+        const detail = `${data.path || ''} · ${data.count || 0} 个文件 · ${formatBytes(data.total_size || 0)}`;
+        metaNode.textContent = data.truncated
+          ? `${detail}；仅显示前 ${(data.files || []).length} 个`
+          : detail;
+        const files = data.files || [];
+        if (!files.length) {
+          bodyNode.innerHTML = '<tr><td colspan="4" class="empty">暂无缓存文件</td></tr>';
+          return;
+        }
+        bodyNode.innerHTML = files.map((item) => `
+          <tr>
+            <td class="mono">${escapeHtml(item.name)}</td>
+            <td>${escapeHtml(item.operator_name || item.char_id)}</td>
+            <td class="num">${escapeHtml(formatBytes(item.size))}</td>
+            <td>${escapeHtml(item.mtime_text || '-')}</td>
+          </tr>
+        `).join('');
+      }
+
+      function renderImages(imageCache) {
+        const avatar = imageCache?.avatar || {};
+        const art = imageCache?.art || {};
+        $('image-stats').innerHTML = `
+          <div class="stat">
+            <div class="label">头像缓存</div>
+            <div class="value">${avatar.count || 0} 个 · ${escapeHtml(formatBytes(avatar.total_size || 0))}</div>
+            <div class="detail">${escapeHtml(avatar.path || '')}</div>
+          </div>
+          <div class="stat">
+            <div class="label">单抽立绘缓存</div>
+            <div class="value">${art.count || 0} 个 · ${escapeHtml(formatBytes(art.total_size || 0))}</div>
+            <div class="detail">${escapeHtml(art.path || '')}</div>
+          </div>
+        `;
+        renderImageTable('avatar', avatar);
+        renderImageTable('art', art);
+      }
+
+      async function loadOperators(force = false) {
+        if (operatorsLoading) return;
+        if (operatorsRows && !force) {
+          renderOperatorsTable();
+          return;
+        }
+        operatorsLoading = true;
+        try {
+          const response = await request(EVENTS.browse, { target: 'operators' }, 20000);
+          if (!response || response.ok !== true) {
+            operatorsRows = [];
+            $('operators-empty').textContent = response?.error || '读取干员缓存失败';
+            $('operators-empty').classList.remove('hidden');
+            $('operators-body').innerHTML = '';
+            return;
+          }
+          operatorsRows = response.operators || [];
+          renderOperatorsTable();
+        } catch (error) {
+          operatorsRows = [];
+          $('operators-empty').textContent = error.message;
+          $('operators-empty').classList.remove('hidden');
+          $('operators-body').innerHTML = '';
+        } finally {
+          operatorsLoading = false;
+        }
+      }
+
+      function renderOperatorsTable() {
+        const rows = operatorsRows || [];
+        const keyword = $('operator-search').value.trim().toLowerCase();
+        const rarity = $('operator-rarity-filter').value;
+        const recruitOnly = $('operator-recruit-only').checked;
+        const filtered = rows.filter((item) => {
+          if (rarity && String(item.rarity) !== rarity) return false;
+          if (recruitOnly && !item.recruit) return false;
+          if (!keyword) return true;
+          const haystack = [
+            item.name,
+            item.char_id,
+            item.profession,
+            item.sub_profession,
+            item.camp,
+          ].join(' ').toLowerCase();
+          return haystack.includes(keyword);
+        });
+        const empty = $('operators-empty');
+        if (!filtered.length) {
+          $('operators-body').innerHTML = '';
+          empty.textContent = rows.length ? '没有符合条件的干员' : '干员缓存为空';
+          empty.classList.remove('hidden');
+          return;
+        }
+        empty.classList.add('hidden');
+        const shown = filtered.slice(0, 600);
+        $('operators-body').innerHTML = shown.map((item) => {
+          const sub = item.sub_profession ? ` / ${item.sub_profession}` : '';
+          return `
+            <tr>
+              <td>${escapeHtml(item.name)}</td>
+              <td>${escapeHtml(`${item.rarity}★`)}</td>
+              <td>${escapeHtml(`${item.profession || '-'}${sub}`)}</td>
+              <td>${escapeHtml(item.camp || '-')}</td>
+              <td>${item.recruit ? '<span class="badge ok">可出</span>' : '<span class="muted">-</span>'}</td>
+              <td class="mono">${escapeHtml(item.char_id)}</td>
+            </tr>
+          `;
+        }).join('');
+        $('operator-meta').dataset.filtered = String(filtered.length);
+      }
+
+      async function triggerRefresh(target) {
+        try {
+          const response = await request(EVENTS.refresh, { target }, 15000);
+          if (!response || response.ok !== true) {
+            throw new Error(response?.error || '启动刷新失败');
+          }
+          if (currentState && response.refresh) {
+            currentState.refresh = response.refresh;
+            renderRefreshStatus(currentState);
+          }
+          showToast(response.message || '已开始刷新');
+          updatePolling();
+        } catch (error) {
+          showToast(error.message, 'error');
+        }
+      }
+
+      function setupTabs() {
+        document.querySelectorAll('.tab').forEach((tab) => {
+          tab.addEventListener('click', () => {
+            activeTab = tab.dataset.tab;
+            document.querySelectorAll('.tab').forEach((item) => {
+              item.classList.toggle('active', item === tab);
+            });
+            document.querySelectorAll('.panel').forEach((panel) => {
+              panel.classList.toggle('active', panel.id === `panel-${activeTab}`);
+            });
+            if (activeTab === 'operators') loadOperators();
+          });
+        });
+      }
+
+      function setupActions() {
+        $('reload-state').addEventListener('click', async () => {
+          operatorsRows = null;
+          await loadState(true, false);
+          if (activeTab === 'operators') await loadOperators(true);
+        });
+
+        $('settings-form').addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const button = $('save-settings');
+          button.disabled = true;
+          try {
+            const response = await request(EVENTS.saveSettings, {
+              default_output_mode: $('default-output-mode').value,
+              avatar_enable: $('avatar-enable').checked,
+              pool_update_command_enable: $('pool-update-enable').checked,
+              operator_update_command_enable: $('operator-update-enable').checked,
+            });
+            if (!response || response.ok !== true) {
+              throw new Error(response?.error || '保存设置失败');
+            }
+            if (currentState) currentState.settings = response.settings;
+            renderSettings(response.settings);
+            showToast(response.message || '设置已保存');
+          } catch (error) {
+            showToast(error.message, 'error');
+          } finally {
+            button.disabled = false;
+          }
+        });
+
+        $('reset-settings').addEventListener('click', () => {
+          $('default-output-mode').value = 'image';
+          $('avatar-enable').checked = true;
+          $('pool-update-enable').checked = false;
+          $('operator-update-enable').checked = false;
+        });
+
+        document.querySelectorAll('[data-refresh]').forEach((button) => {
+          button.addEventListener('click', () => triggerRefresh(button.dataset.refresh));
+        });
+
+        $('operator-search').addEventListener('input', renderOperatorsTable);
+        $('operator-rarity-filter').addEventListener('change', renderOperatorsTable);
+        $('operator-recruit-only').addEventListener('change', renderOperatorsTable);
+      }
+
+      setupTabs();
+      setupActions();
+      loadState(true, false);
+    </script>
+  </body>
+</html>

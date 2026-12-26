@@ -254,3 +254,12 @@ def test_internal_error_is_reported(monkeypatch):
     event = FakeEvent(message='/方舟 帮助')
     plugin_main.Event.group_message(event, FakeProc())
     assert '内部错误' in event.replies[-1]
+
+
+def test_image_reply_disables_log_for_base64(monkeypatch):
+    monkeypatch.setattr(image, 'load_avatar', lambda *args, **kwargs: None)
+    proc = FakeProc()
+    event = FakeEvent(message='/方舟 十连 图片')
+    plugin_main.Event.group_message(event, proc)
+    assert event.reply_kwargs[-1].get('flag_log') is False
+    assert event.replies[-1].startswith('[OP:image,file=base64://')

@@ -49,6 +49,8 @@ class FakeEvent:
             group_id=group_id,
         )
         self.replies = []
+        self.reply_kwargs = []
 
-    def reply(self, text):
+    def reply(self, text, **kwargs):
         self.replies.append(text)
+        self.reply_kwargs.append(kwargs)

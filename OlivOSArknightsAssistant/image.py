@@ -22,6 +22,7 @@ import os
 import random
 import threading
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
@@ -214,6 +215,43 @@ BOLD_FONT_CANDIDATE_LIST = [
 ]
 
 _avatar_lock = threading.Lock()
+_thread_local = threading.local()
+_elite_art_memory: dict[tuple[str, str], Image.Image] = {}
+_light_scale_cache: dict = {}
+
+
+def _get_http_session() -> requests.Session:
+    """按线程复用 requests.Session（keep-alive），避免每次下载重新建立连接与握手。"""
+    session = getattr(_thread_local, 'http_session', None)
+    if session is None:
+        session = requests.Session()
+        _thread_local.http_session = session
+    return session
+
+
+def _http_get(url: str, timeout) -> requests.Response:
+    """GET 请求（复用连接；单独成函数便于测试替换）。"""
+    return _get_http_session().get(url, timeout=timeout)
+
+
+def _save_png_atomic(file_path: str, image: Image.Image, kind: str) -> None:
+    """把图片以 PNG 原子写入缓存路径；失败只记日志，不向上抛出。"""
+    temp_path = ''
+    try:
+        utils.ensure_folder(os.path.dirname(file_path))
+        temp_path = f'{file_path}.tmp-{os.getpid()}-{threading.get_ident()}'
+        image.save(temp_path, format='PNG')
+        os.replace(temp_path, file_path)
+    except Exception as exception_object:
+        utils.error_log(utils.get_runtime_proc(), f'写入{kind}缓存失败（{file_path}）：{exception_object!r}')
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception as remove_exception:
+                utils.error_log(
+                    utils.get_runtime_proc(),
+                    f'清理{kind}临时文件失败（{temp_path}）：{remove_exception!r}',
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +305,7 @@ def load_single_font(size: int, bold: bool):
 def download_avatar_image(char_id: str) -> Image.Image | None:
     """从 PRTS 下载干员半身像并裁剪为 124x360 的 RGBA 图；失败返回 None。"""
     url = config.avatar_url_template.format(char_id=char_id)
-    response = requests.get(url, timeout=config.avatar_request_timeout)
+    response = _http_get(url, config.avatar_request_timeout)
     if response.status_code != 200:
         return None
     with Image.open(io.BytesIO(response.content)) as raw_image:
@@ -279,6 +317,7 @@ def load_avatar(char_id: str, avatar_dir: str, allow_download: bool) -> Image.Im
     """读取缓存的干员半身像，缺失且允许时下载并写缓存；失败返回 None。
 
     allow_download=False 表示完全关闭头像（包括本地缓存），使用卡背占位。
+    只在读写缓存时加锁，网络下载在锁外进行，使十连可以并发预取多个头像。
     """
     if not allow_download:
         return None
@@ -292,31 +331,28 @@ def load_avatar(char_id: str, avatar_dir: str, allow_download: bool) -> Image.Im
             except Exception as exception_object:
                 utils.error_log(utils.get_runtime_proc(), f'读取头像缓存失败（{file_path}）：{exception_object!r}')
 
-        try:
-            image = download_avatar_image(char_id)
-        except Exception as exception_object:
-            utils.error_log(utils.get_runtime_proc(), f'下载干员头像失败（{char_id}）：{exception_object!r}')
-            return None
-        if image is None:
-            return None
+    try:
+        image = download_avatar_image(char_id)
+    except Exception as exception_object:
+        utils.error_log(utils.get_runtime_proc(), f'下载干员头像失败（{char_id}）：{exception_object!r}')
+        return None
+    if image is None:
+        return None
 
-        temp_path = ''
-        try:
-            utils.ensure_folder(avatar_dir)
-            temp_path = f'{file_path}.tmp-{os.getpid()}-{threading.get_ident()}'
-            image.save(temp_path, format='PNG')
-            os.replace(temp_path, file_path)
-        except Exception as exception_object:
-            utils.error_log(utils.get_runtime_proc(), f'写入头像缓存失败（{file_path}）：{exception_object!r}')
-            if temp_path and os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except Exception as remove_exception:
-                    utils.error_log(
-                        utils.get_runtime_proc(),
-                        f'清理头像临时文件失败（{temp_path}）：{remove_exception!r}',
-                    )
-        return image
+    _save_png_atomic(file_path, image, '头像')
+    return image
+
+
+def _prefetch_avatars(results: list, avatar_dir: str, avatar_enable: bool) -> dict:
+    """并发预取十连所需干员半身像（按 char_id 去重），返回 {char_id: Image | None}。"""
+    if not avatar_enable:
+        return {}
+    char_ids = list(dict.fromkeys(operator.char_id for operator in results))
+    if len(char_ids) <= 1:
+        return {char_id: load_avatar(char_id, avatar_dir, True) for char_id in char_ids}
+    with ThreadPoolExecutor(max_workers=min(5, len(char_ids)), thread_name_prefix='ark-avatar') as executor:
+        futures = {char_id: executor.submit(load_avatar, char_id, avatar_dir, True) for char_id in char_ids}
+        return {char_id: future.result() for char_id, future in futures.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +367,7 @@ def download_elite_art_image(name: str) -> Image.Image | None:
         md5_prefix=md5_hex[:2],
         file_name=quote(file_name, safe=''),
     )
-    response = requests.get(url, timeout=config.elite_art_request_timeout)
+    response = _http_get(url, config.elite_art_request_timeout)
     if response.status_code != 200:
         return None
     with Image.open(io.BytesIO(response.content)) as raw_image:
@@ -339,16 +375,27 @@ def download_elite_art_image(name: str) -> Image.Image | None:
 
 
 def _load_elite_art(operator: Operator, art_dir: str) -> Image.Image | None:
-    """读取缓存的精一立绘，缺失时下载并写缓存；失败返回 None（上层回退卡片单抽）。"""
+    """读取缓存的精一立绘，缺失时下载并写缓存；失败返回 None（上层回退卡片单抽）。
+
+    成功加载的立绘在进程内保留少量缓存，避免每次单抽都重新读盘并解码 1MB+ 的大 PNG。
+    """
+    memory_key = (operator.char_id, art_dir)
+    with _avatar_lock:
+        cached = _elite_art_memory.get(memory_key)
+        if cached is not None:
+            return cached
+
     file_path = os.path.join(art_dir, operator.char_id + '.png')
+    image: Image.Image | None = None
     with _avatar_lock:
         if os.path.isfile(file_path):
             try:
                 with Image.open(file_path) as cached_image:
-                    return cached_image.convert('RGBA').copy()
+                    image = cached_image.convert('RGBA')
             except Exception as exception_object:
                 utils.error_log(utils.get_runtime_proc(), f'读取立绘缓存失败（{file_path}）：{exception_object!r}')
 
+    if image is None:
         try:
             image = download_elite_art_image(operator.name)
         except Exception as exception_object:
@@ -356,24 +403,13 @@ def _load_elite_art(operator: Operator, art_dir: str) -> Image.Image | None:
             return None
         if image is None:
             return None
+        _save_png_atomic(file_path, image, '立绘')
 
-        temp_path = ''
-        try:
-            utils.ensure_folder(art_dir)
-            temp_path = f'{file_path}.tmp-{os.getpid()}-{threading.get_ident()}'
-            image.save(temp_path, format='PNG')
-            os.replace(temp_path, file_path)
-        except Exception as exception_object:
-            utils.error_log(utils.get_runtime_proc(), f'写入立绘缓存失败（{file_path}）：{exception_object!r}')
-            if temp_path and os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except Exception as remove_exception:
-                    utils.error_log(
-                        utils.get_runtime_proc(),
-                        f'清理立绘临时文件失败（{temp_path}）：{remove_exception!r}',
-                    )
-        return image
+    with _avatar_lock:
+        if len(_elite_art_memory) >= 4:
+            _elite_art_memory.clear()
+        _elite_art_memory[memory_key] = image
+    return image
 
 
 # ---------------------------------------------------------------------------
@@ -507,25 +543,47 @@ def _blend_onto(
     opacity: float = 1.0,
     blend_mode: str = 'NORMAL',
 ) -> None:
-    """把 overlay 按透明度与混合模式合成到 canvas（同尺寸，就地修改）。"""
+    """把 overlay 按透明度与混合模式合成到 canvas（同尺寸，就地修改）。
+
+    只对 overlay 非透明区域（bbox）做混合，避免整张 1024x576 画布反复 convert/screen。
+    """
     if opacity >= 1.0 and blend_mode == 'NORMAL':
         canvas.alpha_composite(overlay)
         return
 
-    overlay_rgba = overlay.convert('RGBA')
-    base_rgb = canvas.convert('RGB')
-    overlay_rgb = overlay_rgba.convert('RGB')
+    box = overlay.getbbox()
+    if box is None:
+        return
+    region = canvas.crop(box)
+    overlay_region = overlay.crop(box).convert('RGBA')
+    base_rgb = region.convert('RGB')
+    overlay_rgb = overlay_region.convert('RGB')
     if blend_mode == 'SCREEN':
         mixed = ImageChops.screen(base_rgb, overlay_rgb)
     else:
         mixed = overlay_rgb.copy()
 
     blended = mixed.convert('RGBA')
-    alpha = overlay_rgba.getchannel('A')
+    alpha = overlay_region.getchannel('A')
     if opacity < 1.0:
         alpha = alpha.point(lambda value: int(value * opacity))
     blended.putalpha(alpha)
-    canvas.alpha_composite(blended)
+    region.alpha_composite(blended)
+    canvas.paste(region, (box[0], box[1]))
+
+
+def _scaled_light(overlay: Image.Image, target_w: int, target_h: int, angle: float | None) -> Image.Image:
+    """按目标尺寸缩放/旋转光效贴图，并按 (素材对象, 尺寸, 角度) 缓存结果。"""
+    key = (id(overlay), target_w, target_h, angle or 0)
+    scaled = _light_scale_cache.get(key)
+    if scaled is None:
+        scaled = overlay.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        if angle:
+            scaled = scaled.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+        if len(_light_scale_cache) >= 128:
+            _light_scale_cache.clear()
+        _light_scale_cache[key] = scaled
+    return scaled
 
 
 def _clip_to_box(image: Image.Image, paste_x: int, paste_y: int, box) -> Image.Image:
@@ -565,11 +623,7 @@ def _paste_light(
         scale = params.get('scale', 1.0)
         target_w = max(1, int(ref_w * zoom * scale))
         target_h = max(1, int(overlay.height * target_w / overlay.width))
-    scaled = overlay.resize((target_w, target_h), Image.Resampling.LANCZOS)
-
-    angle = params.get('angle')
-    if angle:
-        scaled = scaled.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+    scaled = _scaled_light(overlay, target_w, target_h, params.get('angle'))
 
     offset_x, offset_y = params.get('pos', (0, 0))
     center_x, center_y = ref_center
@@ -781,26 +835,42 @@ def _paste_single_image(
     canvas.paste(image, (x, y), image)
 
 
+_portrait_resize_cache: dict = {}
+
+
 def _draw_single_portrait(canvas: Image.Image, art: Image.Image, pos: tuple, height_ratio: float) -> None:
-    """把精英 1 立绘按画布高度比例缩放后，以 pos 为中心贴到画布。"""
+    """把精英 1 立绘按画布高度比例缩放后，以 pos 为中心贴到画布。
+
+    按 (立绘对象, 目标高度) 缓存缩放结果，避免同一立绘每次单抽都重新做 LANCZOS 缩放。
+    """
     target_h = max(1, int(CANVAS_HEIGHT * height_ratio))
-    target_w = max(1, int(round(art.width * target_h / art.height)))
-    resized = art.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    cache_key = (id(art), target_h)
+    cached = _portrait_resize_cache.get(cache_key)
+    if cached is not None and cached[0] is art:
+        resized = cached[1]
+    else:
+        target_w = max(1, int(round(art.width * target_h / art.height)))
+        resized = art.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        if len(_portrait_resize_cache) >= 8:
+            _portrait_resize_cache.clear()
+        _portrait_resize_cache[cache_key] = (art, resized)
     center_x, center_y = _center_point(pos)
-    canvas.paste(resized, (int(center_x - target_w / 2.0), int(center_y - target_h / 2.0)), resized)
+    canvas.paste(resized, (int(center_x - resized.width / 2.0), int(center_y - target_h / 2.0)), resized)
 
 
-@lru_cache(maxsize=64)
-def _make_single_beam(
-    width: int,
-    height: int,
+BEAM_TEMPLATE_SIZE = (32, 96)
+
+
+@lru_cache(maxsize=16)
+def _beam_template(
     color: tuple,
     flat_ratio: float,
     softness_x: float,
     softness_y: float,
     opacity: float,
 ) -> Image.Image:
-    """程序生成装饰星拖尾的柔和光柱（横向平顶 + 纵向渐隐）。"""
+    """生成小尺寸光柱模板（按归一化坐标算一次），供不同尺寸的拖尾光柱缩放复用。"""
+    width, height = BEAM_TEMPLATE_SIZE
     image = Image.new('RGBA', (width, height), (0, 0, 0, 0))
     pixels = image.load()
     half_w = max(1.0, (width - 1) / 2.0)
@@ -818,6 +888,20 @@ def _make_single_beam(
             if alpha:
                 pixels[x, y] = (color[0], color[1], color[2], alpha)
     return image
+
+
+def _make_single_beam(
+    width: int,
+    height: int,
+    color: tuple,
+    flat_ratio: float,
+    softness_x: float,
+    softness_y: float,
+    opacity: float,
+) -> Image.Image:
+    """程序生成装饰星拖尾的柔和光柱（横向平顶 + 纵向渐隐）。"""
+    template = _beam_template(tuple(color), flat_ratio, softness_x, softness_y, opacity)
+    return template.resize((max(1, int(width)), max(1, int(height))), Image.Resampling.BILINEAR)
 
 
 def _draw_single_beam(canvas: Image.Image, beam: Image.Image, pos: tuple) -> None:
@@ -1106,6 +1190,7 @@ def _compose_ten(canvas: Image.Image, results: list, avatar_dir: str, avatar_ena
     total_width = count * CARD_WIDTH + (count - 1) * CARD_GAP
     start_x = (CANVAS_WIDTH - total_width) // 2
     card_y = (CANVAS_HEIGHT - CARD_HEIGHT) // 2
+    avatars = _prefetch_avatars(results, avatar_dir, avatar_enable)
 
     for index, operator in enumerate(results):
         card_x = start_x + index * (CARD_WIDTH + CARD_GAP)
@@ -1116,7 +1201,7 @@ def _compose_ten(canvas: Image.Image, results: list, avatar_dir: str, avatar_ena
             _draw_six_light_band(canvas, card_x, visible_width)
         else:
             _apply_light_effects(canvas, operator.rarity, CARD_WIDTH, CARD_HEIGHT, card_center, 1.0, seed)
-        avatar = load_avatar(operator.char_id, avatar_dir, avatar_enable)
+        avatar = avatars.get(operator.char_id)
         card = _composite_card(operator, avatar)
         canvas.paste(card, (card_x, card_y), card)
         _draw_star_strip(canvas, operator.rarity, card_x, card_y, CARD_WIDTH, 1.0)

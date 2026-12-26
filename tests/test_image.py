@@ -253,7 +253,7 @@ def test_download_avatar_image_crops_and_converts(monkeypatch):
         status_code = 200
         content = buffer.getvalue()
 
-    monkeypatch.setattr(image.requests, 'get', lambda url, timeout=None: FakeResponse())
+    monkeypatch.setattr(image, '_http_get', lambda url, timeout=None: FakeResponse())
     result = image.download_avatar_image('char_demo')
     assert result.size == (124, 360)
 
@@ -263,7 +263,7 @@ def test_download_avatar_image_returns_none_on_non_200(monkeypatch):
         status_code = 404
         content = b''
 
-    monkeypatch.setattr(image.requests, 'get', lambda url, timeout=None: FakeResponse())
+    monkeypatch.setattr(image, '_http_get', lambda url, timeout=None: FakeResponse())
     assert image.download_avatar_image('char_missing') is None
 
 
@@ -322,7 +322,7 @@ def test_download_elite_art_image(monkeypatch):
         status_code = 200
         content = buffer.getvalue()
 
-    monkeypatch.setattr(image.requests, 'get', lambda url, timeout=None: FakeResponse())
+    monkeypatch.setattr(image, '_http_get', lambda url, timeout=None: FakeResponse())
     result = image.download_elite_art_image('娜斯提')
     assert result.size == (1024, 1024)
 
@@ -332,7 +332,7 @@ def test_download_elite_art_image_returns_none_on_non_200(monkeypatch):
         status_code = 404
         content = b''
 
-    monkeypatch.setattr(image.requests, 'get', lambda url, timeout=None: FakeResponse())
+    monkeypatch.setattr(image, '_http_get', lambda url, timeout=None: FakeResponse())
     assert image.download_elite_art_image('不存在的干员') is None
 
 
@@ -356,3 +356,33 @@ def test_font_fallback_when_font_load_fails(tmp_path, monkeypatch):
         assert font is not None
     finally:
         image.load_font.cache_clear()
+
+
+def test_prefetch_avatars_dedupes_and_handles_disabled(monkeypatch):
+    calls = []
+
+    def fake_load_avatar(char_id, avatar_dir, allow_download):
+        calls.append(char_id)
+        return None
+
+    monkeypatch.setattr(image, 'load_avatar', fake_load_avatar)
+    pool = gacha.BUILTIN_POOL
+    first = pool.operators[3][0]
+    second = pool.operators[3][1]
+    results = [first, first, second]
+    avatars = image._prefetch_avatars(results, 'unused', True)
+    assert set(avatars) == {first.char_id, second.char_id}
+    assert sorted(calls) == sorted(avatars)
+
+    single = image._prefetch_avatars([first], 'unused', True)
+    assert set(single) == {first.char_id}
+    assert image._prefetch_avatars(results, 'unused', False) == {}
+
+
+def test_scaled_light_is_cached():
+    overlay = image._load_ui_image('beam_4.png')
+    first = image._scaled_light(overlay, 100, 100, None)
+    second = image._scaled_light(overlay, 100, 100, None)
+    assert first is second
+    rotated = image._scaled_light(overlay, 100, 100, 180)
+    assert rotated is not first

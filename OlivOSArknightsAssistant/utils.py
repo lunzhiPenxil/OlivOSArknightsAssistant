@@ -221,10 +221,16 @@ def parse_arknights_command(
     }
 
 
-def reply_message(plugin_event, message_text: str) -> Any:
-    """统一回复封装：回复失败只记录日志，不向上抛出。"""
+def reply_message(plugin_event, message_text: str, flag_log: bool = True) -> Any:
+    """统一回复封装：回复失败只记录日志，不向上抛出。
+
+    flag_log=False 时关闭 OlivOS 的回复日志记录（用于 base64 图片等超长消息，
+    避免把整段图片数据写入日志拖慢回复）。
+    """
     try:
-        return plugin_event.reply(message_text)
+        if flag_log:
+            return plugin_event.reply(message_text)
+        return plugin_event.reply(message_text, flag_log=False)
     except Exception as exception_object:
         error_log(get_runtime_proc(), f'回复消息失败：{exception_object!r}')
         return None

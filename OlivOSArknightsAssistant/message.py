@@ -166,7 +166,8 @@ def handle_draw(plugin_event, Proc, count: int, argument: str) -> None:
         reply_text = f'[OP:image,file=base64://{image_b64}]\n{summary}'
         if notice_lines:
             reply_text += '\n' + '\n'.join(notice_lines)
-        utils.reply_message(plugin_event, reply_text)
+        # 图片 base64 很长，关闭回复日志记录，避免整段图片数据写入日志拖慢回复
+        utils.reply_message(plugin_event, reply_text, flag_log=False)
     except Exception as exception_object:
         utils.error_log(Proc, f'抽卡结果图片生成失败：{exception_object!r}')
         text = build_text_result(pool, results, state)

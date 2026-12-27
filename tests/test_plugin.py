@@ -351,6 +351,14 @@ def test_guess_images_follow_default_output_mode(monkeypatch):
     assert '猜对了！答案就是 【阿米娅】' in event.replies[-1]
     assert calls == []
 
+    event = FakeEvent(message='/方舟 猜干员 开始')
+    plugin_main.Event.private_message(event, proc)
+    event = FakeEvent(message='/方舟 猜干员 放弃')
+    plugin_main.Event.private_message(event, proc)
+    assert not event.replies[-1].startswith('[OP:image')
+    assert '已放弃本次猜干员，答案是 【阿米娅】' in event.replies[-1]
+    assert calls == []
+
 
 def test_image_mode_reply_is_valid_jpeg(monkeypatch):
     monkeypatch.setattr(image, 'load_avatar', lambda *args, **kwargs: None)
@@ -1309,6 +1317,7 @@ def test_guess_guide_uses_full_commands_after_hints_exhausted(monkeypatch):
 
 def test_guess_operator_give_up_and_inactive_cases(monkeypatch):
     _use_amiya_as_answer(monkeypatch)
+    monkeypatch.setattr(image, 'render_single_profile', lambda *args, **kwargs: b'fake-single-image')
     proc = FakeProc()
 
     event = FakeEvent(message='/方舟 猜干员 提示')
@@ -1329,6 +1338,7 @@ def test_guess_operator_give_up_and_inactive_cases(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 放弃')
     plugin_main.Event.private_message(event, proc)
+    assert event.replies[-1].startswith('[OP:image,file=base64://')
     assert '已放弃本次猜干员，答案是 【阿米娅】' in event.replies[-1]
     assert storage.load_guess_state(proc, event) == (None, None)
 

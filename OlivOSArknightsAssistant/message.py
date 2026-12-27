@@ -1155,6 +1155,21 @@ def _guess_continue_guide(normalized: dict) -> str:
     return '提示已用完，发送 /方舟 猜干员 放弃 可查看答案。'
 
 
+def _guess_result_image(Proc, operator: dict):
+    """按当前输出模式生成猜干员结算干员图（答对/放弃共用）；失败返回 None。"""
+    if not _is_image_output():
+        return None
+    try:
+        return image.render_single_profile(
+            operator,
+            avatar_dir=storage.get_avatar_dir(),
+            art_dir=storage.get_art_dir(),
+        )
+    except Exception as exception_object:
+        utils.error_log(Proc, f'猜干员结算图片生成失败：{exception_object!r}')
+        return None
+
+
 def _load_guess_operator(plugin_event, Proc) -> tuple[dict | None, dict | None]:
     """读取当前猜干员会话与谜底干员；异常或无会话时直接回复并返回 (None, None)。"""
     state, error = storage.load_guess_state(Proc, plugin_event)
@@ -1254,10 +1269,12 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         if normalized is None or operator is None:
             return
         storage.clear_guess_state(Proc, plugin_event)
+        image_bytes = _guess_result_image(Proc, operator)
         utils.reply_message(
             plugin_event,
             f'已放弃本次猜干员，答案是 {_format_operator_brief(operator)}。想要再玩请发送 /方舟 猜干员 开始',
             buttons=_quick_buttons(plugin_event, platform_adapter.QUICK_GUESS_END_BUTTONS),
+            image_bytes=image_bytes,
         )
         return
 
@@ -1266,16 +1283,7 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
         return
     if guess.check_guess(operator, raw):
         storage.clear_guess_state(Proc, plugin_event)
-        image_bytes = None
-        if _is_image_output():
-            try:
-                image_bytes = image.render_single_profile(
-                    operator,
-                    avatar_dir=storage.get_avatar_dir(),
-                    art_dir=storage.get_art_dir(),
-                )
-            except Exception as exception_object:
-                utils.error_log(Proc, f'猜干员结算图片生成失败：{exception_object!r}')
+        image_bytes = _guess_result_image(Proc, operator)
         utils.reply_message(
             plugin_event,
             f'猜对了！答案就是 {_format_operator_brief(operator)}，共猜了 {normalized["guesses"] + 1} 次。',

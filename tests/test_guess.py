@@ -38,7 +38,7 @@ def test_normalize_state():
     assert clamped == {
         'char_id': 'char_002_amiya',
         'guesses': 0,
-        'hints': 3,
+        'hints': 2,
         'guessed_ids': [],
         'started_ts': 0,
     }
@@ -86,24 +86,20 @@ def test_normalize_state():
     assert guess.normalize_state({'char_id': 'char_missing'}) is None
 
 
-def test_initial_hint_and_hint_list():
+def test_hint_list_limits_to_position_and_stars():
     amiya = operators.find_operators('阿米娅')[0]
-    assert guess.format_initial_hint(amiya) == '提示：★★★★★ 分支：中坚术师'
     hints = guess.hint_list(amiya)
-    assert len(hints) == 3
-    assert '分支：中坚术师' in hints[0]
-    assert '子职业' not in hints[0]
-    assert '阵营：罗德岛' in hints[0]
-    assert '位置：远程位' in hints[0]
-    assert hints[1].startswith('特性：')
-    assert hints[2] == '名称：阿○○（3 个字）'
+    assert len(hints) == guess.HINT_LIMIT == 2
+    assert hints == ['位置：远程位', '星级：★★★★★']
+    for hint in hints:
+        assert '分支' not in hint
+        assert '阵营' not in hint
+        assert '名称' not in hint
+        assert '特性' not in hint
 
-    sparse = {'name': '', 'rarity': 3, 'profession': '近卫', 'trait': '甲' * 80}
-    assert guess.format_initial_hint(sparse) == '提示：★★★'
-    sparse_hints = guess.hint_list(sparse)
-    assert '分支：未知' in sparse_hints[0]
-    assert sparse_hints[1].endswith('…')
-    assert sparse_hints[2] == '名称：？？（0 个字）'
+    sparse = {'name': '测试', 'rarity': 3, 'position': ''}
+    assert guess.hint_list(sparse) == ['位置：未知', '星级：★★★']
+    assert guess.hint_list({'rarity': 0}) == ['位置：未知', '星级：未知星级']
 
 
 def test_check_guess():

@@ -1207,10 +1207,13 @@ def _handle_guess_locked(plugin_event, Proc, argument: str) -> None:
             return
         group_id = utils.get_group_id_from_event(plugin_event).strip()
         is_group = group_id not in ('', '-1', '0')
-        start_lines = ['已开始猜干员！' + guess.format_initial_hint(operator)]
+        start_lines = ['已开始猜干员！']
         if is_group:
             start_lines.append('本局由群内成员共同参与，任意成员都可以作答、提示或放弃。')
-        start_lines.append('发送 /方舟 猜干员 <干员名> 作答，/方舟 猜干员 提示 获取提示，/方舟 猜干员 放弃 查看答案。')
+        start_lines.append(
+            '发送 /方舟 猜干员 <干员名> 作答，/方舟 猜干员 提示 获取提示（位置/星级），'
+            '/方舟 猜干员 放弃 查看答案。'
+        )
         utils.reply_message(
             plugin_event,
             '\n'.join(start_lines),

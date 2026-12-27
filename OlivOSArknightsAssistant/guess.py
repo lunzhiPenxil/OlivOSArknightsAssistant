@@ -5,7 +5,7 @@ import time
 
 from . import operators
 
-HINT_LIMIT = 3
+HINT_LIMIT = 2
 GUESS_HISTORY_LIMIT = 10
 
 
@@ -65,34 +65,14 @@ def normalize_state(raw) -> dict | None:
     }
 
 
-def _short(text, limit: int) -> str:
-    value = str(text or '')
-    if len(value) <= limit:
-        return value
-    return value[: limit - 1] + '…'
-
-
-def format_initial_hint(operator: dict) -> str:
-    """开局提示：星级 + 分支（子职业）。"""
-    stars = '★' * int(operator.get('rarity') or 0)
-    branch = str(operator.get('sub_profession') or '').strip()
-    if branch:
-        return f'提示：{stars} 分支：{branch}'
-    return f'提示：{stars}'
-
-
 def hint_list(operator: dict) -> list[str]:
-    """按顺序返回可用的 3 条额外提示。"""
-    sub_profession = operator.get('sub_profession') or '未知'
-    camp = operator.get('camp') or '未知'
-    position = operator.get('position') or '未知'
-    trait = _short(operator.get('trait') or '无', 60)
-    name = str(operator.get('name') or '')
-    masked = name[0] + '○' * (len(name) - 1) if name else '？？'
+    """按顺序返回 2 条提示，每次只给一个位置或星级信息。"""
+    position = str(operator.get('position') or '').strip() or '未知'
+    stars = '★' * int(operator.get('rarity') or 0)
+    star_text = stars if stars else '未知星级'
     return [
-        f'分支：{sub_profession} · 阵营：{camp} · 位置：{position}',
-        f'特性：{trait}',
-        f'名称：{masked}（{len(name)} 个字）',
+        f'位置：{position}',
+        f'星级：{star_text}',
     ]
 
 

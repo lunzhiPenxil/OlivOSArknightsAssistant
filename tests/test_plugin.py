@@ -343,7 +343,7 @@ def test_guess_images_follow_default_output_mode(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
     assert not event.replies[-1].startswith('[OP:image')
-    assert '提示 1/3' in event.replies[-1]
+    assert '提示 1/2' in event.replies[-1]
 
     event = FakeEvent(message='/方舟 猜干员 Amiya')
     plugin_main.Event.private_message(event, proc)
@@ -1224,8 +1224,8 @@ def test_guess_operator_game_flow(monkeypatch):
     event = FakeEvent(message='/方舟 猜干员')
     plugin_main.Event.private_message(event, proc)
     started = event.replies[-1]
-    assert '已开始猜干员！提示：★★★★★ 分支：中坚术师' in started
-    assert '职业' not in started
+    assert '已开始猜干员！' in started
+    assert '提示：' not in started
     assert '发送 /方舟 猜干员 <干员名> 作答' in started
     state, error = storage.load_guess_state(proc, event)
     assert error is None
@@ -1240,7 +1240,7 @@ def test_guess_operator_game_flow(monkeypatch):
     assert '分支不同' in wrong_known
     assert '职业' not in wrong_known
     assert '已猜 1 次' in wrong_known
-    assert '发送 /方舟 猜干员 提示 可获取提示（剩余 3 条）' in wrong_known
+    assert '发送 /方舟 猜干员 提示 可获取提示（剩余 2 条）' in wrong_known
     assert '发送 提示' not in wrong_known
 
     event = FakeEvent(message='/方舟 猜干员 不存在的人')
@@ -1248,7 +1248,7 @@ def test_guess_operator_game_flow(monkeypatch):
     wrong_unknown = event.replies[-1]
     assert '没有找到名为「不存在的人」的干员' in wrong_unknown
     assert '本次不计入猜测' in wrong_unknown
-    assert '发送 /方舟 猜干员 提示 可获取提示（剩余 3 条）' in wrong_unknown
+    assert '发送 /方舟 猜干员 提示 可获取提示（剩余 2 条）' in wrong_unknown
     state, error = storage.load_guess_state(proc, event)
     assert error is None
     assert state['guesses'] == 1
@@ -1256,20 +1256,23 @@ def test_guess_operator_game_flow(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
-    assert '提示 1/3：分支：中坚术师' in event.replies[-1]
-    assert '阵营：罗德岛' in event.replies[-1]
+    assert '提示 1/2：位置：远程位' in event.replies[-1]
+    assert '分支' not in event.replies[-1]
+    assert '阵营' not in event.replies[-1]
+    assert '特性' not in event.replies[-1]
+    assert '名称' not in event.replies[-1]
+    assert '星级' not in event.replies[-1]
 
     event = FakeEvent(message='/方舟 猜干员 hint')
     plugin_main.Event.private_message(event, proc)
-    assert '提示 2/3：特性：' in event.replies[-1]
+    assert '提示 2/2：星级：★★★★★' in event.replies[-1]
+    assert '位置' not in event.replies[-1]
+    assert '特性' not in event.replies[-1]
+    assert '名称' not in event.replies[-1]
 
     event = FakeEvent(message='/方舟 猜干员 提示')
     plugin_main.Event.private_message(event, proc)
-    assert '提示 3/3：名称：阿○○（3 个字）' in event.replies[-1]
-
-    event = FakeEvent(message='/方舟 猜干员 提示')
-    plugin_main.Event.private_message(event, proc)
-    assert '提示已经全部用完了（3 条）' in event.replies[-1]
+    assert '提示已经全部用完了（2 条）' in event.replies[-1]
     assert '/方舟 猜干员 放弃' in event.replies[-1]
     assert '发送答案' not in event.replies[-1]
     assert '输入 放弃' not in event.replies[-1]
@@ -1288,7 +1291,7 @@ def test_guess_guide_uses_full_commands_after_hints_exhausted(monkeypatch):
 
     event = FakeEvent(message='/方舟 猜干员 开始')
     plugin_main.Event.private_message(event, proc)
-    for _ in range(3):
+    for _ in range(2):
         event = FakeEvent(message='/方舟 猜干员 提示')
         plugin_main.Event.private_message(event, proc)
 
@@ -1544,7 +1547,8 @@ def test_guess_operator_group_shared_and_isolated(monkeypatch):
 
     plugin_main.Event.group_message(group_event, proc)
     started = group_event.replies[-1]
-    assert '已开始猜干员！提示：★★★★★ 分支：中坚术师' in started
+    assert '已开始猜干员！' in started
+    assert '提示：' not in started
     assert '本局由群内成员共同参与' in started
 
     # 模拟插件重载：新进程对象仍应从 SQLite 读取到群进度
@@ -1556,7 +1560,7 @@ def test_guess_operator_group_shared_and_isolated(monkeypatch):
 
     hint_c = FakeEvent(message='/方舟 猜干员 提示', user_id=20003, group_id=456)
     plugin_main.Event.group_message(hint_c, reload_proc)
-    assert '提示 1/3' in hint_c.replies[-1]
+    assert '提示 1/2' in hint_c.replies[-1]
 
     other_group = FakeEvent(message='/方舟 猜干员 提示', user_id=20001, group_id=789)
     plugin_main.Event.group_message(other_group, reload_proc)
@@ -1594,4 +1598,4 @@ def test_guess_operator_persists_across_reload_for_private_chat(monkeypatch):
 
     hint = FakeEvent(message='/方舟 猜干员 提示', user_id=20001)
     plugin_main.Event.private_message(hint, FakeProc())
-    assert '提示 1/3' in hint.replies[-1]
+    assert '提示 1/2' in hint.replies[-1]
